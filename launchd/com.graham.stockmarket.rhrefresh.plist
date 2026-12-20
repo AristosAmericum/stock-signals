@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- macOS launchd agent: Robinhood OAuth keep-alive. Every 12h (and at load,
+     so a reboot/wake immediately re-anchors) it refreshes the cached tokens
+     when less than RH_REFRESH_MARGIN_S (36h here) of access-token life
+     remains. With the observed ~3-day access TTL this rotates the refresh
+     token roughly every 1.5 days, so the rotating chain never idles long
+     enough to lapse and headless jobs always find a live token.
+     Installed by scripts/install.sh (sed-templates @REPO@); do not load this
+     file directly. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.graham.stockmarket.rhrefresh</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@REPO@/scripts/run_rhrefresh.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@REPO@</string>
+
+    <key>StartInterval</key>
+    <integer>43200</integer>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>@REPO@/logs/rhrefresh.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@REPO@/logs/rhrefresh.err.log</string>
+</dict>
+</plist>

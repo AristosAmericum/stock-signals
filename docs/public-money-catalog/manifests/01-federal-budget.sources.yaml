@@ -1,0 +1,384 @@
+# Chapter 01 — Federal budget + appropriations
+# Question: can program-level dollars in budget documents, published months before
+# awards, be mapped to listed incumbents early enough to matter?
+# composite = 2*lead + 2*uniqueness + 2*materiality + cleanliness + build_cost (max 40)
+# tier: P0 >=30, P1 20-29, P2 <20. Unverified sources capped at P1.
+# Sorted P0 -> P2. Mapping chain + fiscal calendars: see 00-cross-cutting.md.
+# All $ figures below were read from the fetched documents on 2026-09-11 ($K = thousands).
+# NOTE: DoD Comptroller moved from comptroller.defense.gov (403 to non-browser
+# clients) to comptroller.war.gov (200); the .war.gov URLs are the ones verified.
+
+- id: dod_jbooks
+  name: DoD component budget justification books (J-books) — P-40/P-5/P-5a/P-21 procurement exhibits, R-2 RDT&E exhibits, OP-5 O&M
+  provider: Dept. of the Navy (FMB), Army ASA(FM&C), Air Force SAF/FM, OUSD(C) for Defense-Wide/DLA/MDA/SOCOM
+  endpoint: "Navy: https://www.secnav.navy.mil/fmc/fmb/Documents/27pres/{WPN,SCN,APN_BA1-4,APN_BA5,APN_BA6-7,OPN_BA1,OPN_BA2,PMC,PANMC}_Book.pdf ; Defense-Wide index: https://comptroller.war.gov/BudgetMaterials/FY2027budgetjustification.aspx (PDF + XML per book, e.g. .../FY2027/budget_justification/pdfs/02_Procurement/PROC_DLA_PB_2027.xml, PB_2027_PDW_VOL_1.xml; OP-5 also as .json) ; Army: https://www.asafm.army.mil/Portals/72/Documents/BudgetMaterial/2027/Discretionary%20Budget/Procurement/*.pdf ; Air Force: https://www.saffm.hq.af.mil/FM-Resources/Budget/"
+  access: "free"  # no key; Army + Air Force hosts bot-block/unreachable from a non-browser client
+  cadence: "annual, with the President's Budget (FY2027 books dated April 2026; normal cycle first Monday of Feb); amended books after reconciliation/supplementals"
+  history: "PB2010-present online per component (Navy 'NNpres' folders); FY2027 books are current"
+  measures: "per procurement line item: quantity, unit cost, total $K by FY (PY/CY/BY1/BY2 + outyears); P-5a/P-21 'Contractor and Location', contract method, award date, first-delivery date; R-2: program element $ by project, milestones; P-40 narrative (LRIP->FRP transitions, line restarts)"
+  mechanisms: [authorization, pipeline, recompete_risk]
+  levels: [federal]
+  lead_thesis: "the J-book is the only budget document that names the vendor: a line's BY1 request + the P-5a contractor/award-date fields tell you who gets paid and roughly when, 12-30 months before the obligation shows up in USAspending; quantity ramps (LRIP->FRP), restarts and cuts are dated, signed events for the named contractor"
+  lead_time: "12-30 months to award/obligation; 2-6 months to the committee mark"
+  tickers: [KTOS, GD, HII, TXT, LMT, RTX, NOC, DRS, AVAV, OSK, NPK, OLN, CW, BWXT, MRCY, KRMN]
+  mapping: "named in document (P-5a/P-21 contractor field) -> resolve; else program -> incumbent table (usaspending_account_bridge)"
+  materiality_basis: "Navy WPN FY2027 line 15 'Aerial Targets' $179.9M; P-40 says FY27 buys 41 BQM-177A ($37.2M at $906.8K each) + 2 BQM-167A + BQM-34S line restart — all three are Kratos builds, so ~the whole line maps to KTOS ($10.16B cap): 1.8% of cap, ~15% of Kratos revenue. SCN book P-21 names 'General Dynamics Electric Boat' for SSBN 826-833 with start/delivery dates; Columbia FY27 $10.23B + $4.84B AP vs GD $94.6B (16%) — but crowded. Small-cap tail: 40mm (NPK, see dod_p1_r1_o1)."
+  signal_sketch: "parse line items -> (fiscal_year, account, line_id, title, qty, amount, contractor, award_date); YoY% of BY1 request vs PY enacted, clipped tanh(YoY/50%); sign + for the named contractor; scale by materiality = line $ x contractor share / market cap; separate event-dummy (+/-) for LRIP->FRP, new-start, line-termination, contractor change (recompete_risk: - old, + new)"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='DoD', fiscal_year, agency='Navy', program='Aerial Targets', line_id='1507N-15-2280', amount=179931, prior_amount=182704, doc_url, published_at, incumbent_ticker='KTOS')"
+  ladder_fit: "data_landed L3: 'FY27 <component> J-book: <line title> <qty> units $<X>M (<YoY>%), contractor <name> -> <ticker>, award <mon-yr>' for lines with |YoY|>=25% or contractor change and line $ >= 1% of the incumbent's cap; L4 when the contractor field is blank/'TBD' (needs USAspending lookup)"
+  scores: {lead: 5, uniqueness: 4, materiality: 3, cleanliness: 5, build_cost: 3}
+  composite: 32
+  tier: P0
+  validation: "event study CAR(-5,+20 trading days) around the J-book posting date (FY2027: 2026-04-03) for tickers named in P-5a with line $ >= 1% of cap vs matched controls (same sector, similar cap, no named line); lead-lag: line BY1 YoY vs incumbent next-4Q revenue surprise (EDGAR companyfacts) by materiality bucket (<1%, 1-10%, >10% of cap); recompete: CAR from a contractor-field change to the award date"
+  verified: "yes 2026-09-11 (Navy WPN_Book 620 pp + SCN_Book 504 pp fetched, contractor/award fields seen; Defense-Wide DLA procurement XML fetched (DTIC jb schema); Army asafm.army.mil returns an HTML interstitial and Air Force saffm.hq.af.mil is unreachable from this box)"
+  caveats: "PDF tables need a layout-aware parser (pypdf text is usable for P-1-style rows, fragile for P-5a grids); Defense-Wide XML/JSON is the clean path but covers only OSD agencies; Army/AF hosts need a browser-like client or a mirror; contractor field is often the prime only (subs invisible); books are re-issued after reconciliation ('p1r'), so version the rows by SubmissionDate"
+
+- id: hhs_aspr_cj
+  name: HHS ASPR Congressional Justification (Project BioShield, Strategic National Stockpile, BARDA)
+  provider: HHS Administration for Strategic Preparedness and Response (ASPR)
+  endpoint: "https://www.aspr.gov/sites/default/files/2026-04/ASPR-cj_0.pdf (FY2027, 62 pp) ; index https://www.aspr.gov/about/budget ; highlights https://www.aspr.gov/about/budget/fy-2027-presidents-budget-request-highlights ; legacy https://aspr.hhs.gov/AboutASPR/BudgetandFunding/ (redirects)"
+  access: "free"  # aspr.gov serves PDFs; www.hhs.gov budget pages return 403 to non-browser clients
+  cadence: "annual with the President's Budget (FY2027 CJ posted 2026-04-03); occasional supplemental/operating-plan updates"
+  history: "FY2015+ (PHSSEF/ASPR CJs; older via pagefreezer archive links on the index page)"
+  measures: "budget authority by line: Project BioShield (procurement of MCMs), SNS, BARDA, Pandemic Influenza; narrative naming threat areas (smallpox therapeutics/vaccines incl. TPOXX and JYNNEOS, anthrax, Ebola, botulinum antitoxin, radiological/nuclear) and planned procurements"
+  mechanisms: [authorization, recompete_risk]
+  levels: [federal]
+  lead_thesis: "BioShield/SNS dollars are the ONLY customer for a handful of micro/small-cap MCM makers; the CJ line (April) and the committee marks (June-July) bound the option exercises and replenishment orders that hit those companies 6-18 months later, and a cut is a dated bearish event for the whole basket"
+  lead_time: "6-18 months to procurement/option exercise; ~9 months to enactment"
+  tickers: [SIGA, EBS, DVAX]
+  mapping: "program -> incumbent table (BioShield contract holders by threat area; SIGA=smallpox antiviral TPOXX, EBS=anthrax vaccine/ACAM2000/BAT, Bavarian Nordic (CPH-listed) JYNNEOS, Amgen Nplate); threat-area text in the CJ -> product -> ticker"
+  materiality_basis: "Project BioShield $825.0M (FY25) -> $850.0M (FY26) -> $725.0M FY27 request (-$125.0M, -14.7%); SNS $918.2M -> $938.2M -> $938.2M (flat). SIGA cap $0.31B, EBS $0.41B: SIGA's TPOXX deliveries under the BARDA contract have run ~$100M+/yr, i.e. >=30% of its cap per year, so a 15% program cut is a >=10%-of-cap event for the basket"
+  signal_sketch: "per line: request YoY% vs enacted; per ticker: sign by product exposure share (SIGA 1.0 smallpox antiviral, EBS 0.7 anthrax+smallpox, DVAX 0.3 anthrax adjuvant); value = tanh(YoY/25%) x exposure; event-dummy on the CJ date and on each committee mark; decay 90d"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='HHS', agency='ASPR', program='Project BioShield', line_id='PHSSEF-PBS', amount=725000, prior_amount=850000, published_at='2026-04-03', incumbent_ticker=NULL) + one security_sentiment row per exposed ticker"
+  ladder_fit: "data_landed L3: 'FY27 ASPR CJ: Project BioShield -$125M (-14.7%) to $725M; SNS flat $938M — exposure SIGA/EBS' ; L4 when the CJ names a new threat-area procurement (who holds the contract?)"
+  scores: {lead: 4, uniqueness: 4, materiality: 5, cleanliness: 3, build_cost: 2}
+  composite: 31
+  tier: P0
+  validation: "event study CAR(-5,+20) for SIGA/EBS/DVAX around the CJ posting date and the House/Senate LHHS report dates (FY2026: S.Rept 119-55 2025-08-01, H.Rept 119-271 2025-09-11; FY2027: H.Rept 119-696 2026-06-11), signed by the BioShield line change, vs a small-cap biotech control basket; lead-lag: BioShield enacted YoY vs SIGA/EBS next-4Q product revenue surprise"
+  verified: "yes 2026-09-11 (FY2027 ASPR CJ PDF fetched from aspr.gov; BioShield/SNS table on p.10 read)"
+  caveats: "PDF only; hhs.gov (the umbrella budget page) bot-blocks; line covers ~10 products so share weights are hand-maintained; BioShield is 'available until expended' multi-year money — a one-year cut can be absorbed by carryover; SIGA/EBS are illiquid micro-caps (RH tradable but wide spreads); non-US listed incumbents (Bavarian Nordic) fall outside the universe"
+
+- id: dod_p1_r1_o1
+  name: DoD Comptroller summary exhibits — P-1 (procurement), R-1 (RDT&E), O-1 (O&M), M-1, C-1 and 'Program Acquisition Cost by Weapon System'
+  provider: Office of the Under Secretary of Defense (Comptroller)
+  endpoint: "https://comptroller.war.gov/Budget-Materials/ ; XLSX: https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2027/{p1,p1r,r1,o1,m1,c1,rf1}_display.xlsx ; PDF: .../FY2027/FY2027_{p1,r1,o1,Weapons}.pdf ; prior years .../FY2026/FY2026_p1.pdf etc."
+  access: "free"  # no key; comptroller.defense.gov (legacy host) returns 403 to curl, comptroller.war.gov serves everything
+  cadence: "annual with the President's Budget (FY2027 posted 2026-04-03; FY2026 posted June 2025); 'p1r' re-issue after reconciliation spend plans"
+  history: "FY1998-present PDFs (Budget-Materials archive); XLSX 'display' files for recent years"
+  measures: "P-1: 1,140 rows x {account, org, budget activity, BSA, line no., BLI code, BLI title, cost type, FY25 actual qty/$K, FY25 reconciliation, FY26 enacted, FY26 P.L.119-21 spend plan, FY27 request (disc + mandatory)}; R-1: 1,166 program-element rows same columns; O-1: 398 sub-activity-group rows (e.g. 'Land Forces Depot Maintenance' $1.36B) — no vendor granularity"
+  mechanisms: [authorization, recompete_risk]
+  levels: [federal]
+  lead_thesis: "line-item dollars and quantities requested for BY1 (and the enacted PY column) are the earliest public statement of how much of a program will be bought; YoY line growth leads the incumbent's obligations by 12-30 months; zeroed lines (E-7: R-1 $1,097M FY26 enacted -> blank FY27 request) are dated cuts"
+  lead_time: "12-30 months to award; 2-3 months to the House committee mark"
+  tickers: [NPK, KTOS, OLN, HII, GD, LMT, RTX, NOC, TXT, AVAV, DRS, OSK, LHX, BA]
+  mapping: "program -> incumbent table (BLI code -> contractor via dod_jbooks P-5a or usaspending_account_bridge by TAS); a few lines are single-vendor by construction (Columbia = GD/EB prime, Aerial Targets = KTOS, CH-53K = LMT/Sikorsky)"
+  materiality_basis: "Army 'CTG, 40mm, All Types' (2034A line 9): FY25 actual $151.2M, FY27 request $146.1M (H.Rept 119-715 recommends $146.1M); National Presto's AMTEC is the Army's lead 40mm systems contractor -> vs NPK $0.94B cap the line is ~15% of cap if NPK-dominant. 'Aerial Targets' (1507N line 15) $180.2M/$182.7M/$179.9M FY25/26/27 -> KTOS 1.8% of cap. PrSM (2032A line 5): FY25 338 units $491.5M -> FY27 $1,226.5M (+150%) vs LMT $117.8B = 1.0% (crowded). Javelin FY27 $417.0M vs RTX/LMT <0.5%. Golden Dome for America Fund (3007D): FY26 P.L.119-21 spend plan incl. $10.62B space programs + $3.60B MDA RDT&E; FY27 request MDA RDT&E $4.13B, space $4.54B, MDA procurement $1.78B — primes crowded, small-cap subs (KRMN $6.7B, VOYG $2.2B, BKSY $1.1B) unmapped"
+  signal_sketch: "for each BLI: yoy = (BY1 request - PY enacted)/PY enacted; event value = tanh(yoy/50%) x sign; materiality m = line $ x incumbent share / market cap; emit per incumbent ticker only when m >= 0.5%; zeroed line -> -1 x m; cost-type 'A' rows only (skip advance-procurement double counting); date = posting date of the exhibit"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='DoD', fiscal_year=2027, agency='Army', program='CTG, 40mm, All Types', line_id='2034A-9-3222ER8001', amount=146105, prior_amount=151217, doc_url=p1_display.xlsx, published_at='2026-04-03', incumbent_ticker='NPK')"
+  ladder_fit: "data_landed L2 for every mapped line with |yoy| >= 25% and m >= 1% ('FY27 P-1: <BLI title> $<X>M (<yoy>%) -> <ticker>'); L3 for unmapped lines >= $100M with no incumbent in the table; L3 for zeroed lines (was the program cancelled or moved?)"
+  scores: {lead: 5, uniqueness: 3, materiality: 3, cleanliness: 3, build_cost: 5}
+  composite: 30
+  tier: P0
+  validation: "event study CAR(-5,+20) around the exhibit posting date for mapped incumbents bucketed by m (<1%, 1-10%, >10%) vs matched controls; exclude the top-6 primes to test the small-cap tail separately; lead-lag: BLI YoY (request and enacted) vs incumbent next-4Q revenue surprise; benchmark momentum 12-1; secondary: does the House mark (dod committee report) add information beyond the request?"
+  verified: "yes 2026-09-11 (FY2027 p1/r1/o1_display.xlsx parsed: 1,140/1,166/398 rows; FY2026 + FY2027 P-1/R-1/O-1/Weapons PDFs fetched, 178-pp FY2026 P-1 text extracted)"
+  caveats: "XLSX exists only for recent years — history is PDF; O-1 is SAG-level (useless for vendor mapping); lines mix base and reconciliation columns (P.L. 119-21 spend plan) — use the 'Total' sheets and version by exhibit date; BLI codes are stable within a component but titles get renamed; headline lines (F-35, Columbia, PrSM) are fully crowded — the edge, if any, is in lines under ~$300M mapped to sub-$5B caps"
+
+- id: dhs_cj
+  name: "DHS Congressional Budget Justification (per component: ICE, CBP, TSA, USCG, FEMA, S&T, CWMD)"
+  provider: Department of Homeland Security, Office of the CFO
+  endpoint: "index https://www.dhs.gov/publication/congressional-budget-justification-fiscal-year-fy-2027 ; PDFs https://www.dhs.gov/sites/default/files/2026-04/26_0403_ocfo_fy27-budget-{immigration-and-customs-enforcement,transportation-security-administration,customs-and-border-protection,united-states-coast-guard,federal-emergency-management-agency,science-and-technology-directorate,...}.pdf ; prior years .../congressional-budget-justification-fiscal-year-fy-2026 etc."
+  access: "free"
+  cadence: "annual with the President's Budget (FY2027 posted 2026-04-03)"
+  history: "FY2004+ budget-in-brief; per-component CJ PDFs FY2015+"
+  measures: "PPA-level budget authority (PPA Level II, e.g. ICE 'Custody Operations', TSA 'Checkpoint Support', 'Screening Technology Maintenance') with FY25 enacted / FY26 enacted / FY27 request and narrative on quantities (detention beds, ADP, CT units), plus performance measures"
+  mechanisms: [authorization, recompete_risk]
+  levels: [federal]
+  lead_thesis: "DHS PPAs map to unusually concentrated listed vendor sets: detention beds -> GEO/CXW; checkpoint CT -> OSIS/Leidos/Smiths (non-US); the PPA request and bed/unit counts precede task orders and option exercises by 6-18 months"
+  lead_time: "6-18 months to obligation; ~3 months to the House DHS mark (FY2026: H.Rept 119-173, 2025-06-26)"
+  tickers: [GEO, CXW, OSIS, LDOS, PLTR, ESLT]
+  mapping: "program -> incumbent table (ICE detention operators; TSA CT qualified vendors; CBP surveillance); vendor share from USAspending by PSC/NAICS under the DHS TAS"
+  materiality_basis: "TSA 'Checkpoint Support' $40.7M (FY25=FY26) -> $286.9M FY27 request (7.1x) incl. $225.9M for CT procurement/deployment/maintenance; 'Screening Technology Maintenance' $595.5M -> $810.0M (+36%). OSIS ($3.67B cap): CT tranche = 6.2% of cap if OSIS won all, 2-3% at a plausible share. ICE 'Custody Operations' $3,840.5M (FY25=FY26) -> $3,687.4M FY27 (-4.0%) funding 41,500 beds; ADP ended FY25 at 48,706 (+29% YoY). GEO $3.91B + CXW $2.86B."
+  signal_sketch: "per PPA: yoy vs enacted; per ticker: tanh(yoy/50%) x exposure share (GEO 0.6/CXW 0.4 for Custody Ops; OSIS 0.4 for CT lines); bed-count and unit-count deltas as a second feature; event date = CJ posting; committee-mark deltas re-emit"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='DHS', agency='TSA', program='Checkpoint Support', line_id='TSA-PPA-CheckpointSupport', amount=286910, prior_amount=40678, published_at='2026-04-03', incumbent_ticker=NULL) + security_sentiment rows for OSIS/LDOS"
+  ladder_fit: "data_landed L3: 'FY27 DHS CJ: TSA Checkpoint Support +$246M (7x) incl. $225.9M CT — who holds the CT IDIQ?' ; L2 for Custody Operations / bed-count changes -> GEO, CXW"
+  scores: {lead: 4, uniqueness: 4, materiality: 4, cleanliness: 4, build_cost: 2}
+  composite: 30
+  tier: P0
+  validation: "event study CAR(-5,+20) for GEO/CXW around CJ posting + House/Senate DHS report dates signed by the Custody Operations/bed-count change, and for OSIS around TSA technology-line changes, vs matched controls; lead-lag: Custody Ops enacted YoY vs GEO/CXW next-4Q revenue surprise; note the Nov-2024 election repricing dominates the GEO/CXW history — pre-register the post-2025 window"
+  verified: "yes 2026-09-11 (ICE FY2027 CJ 161 pp and TSA FY2027 CJ 247 pp fetched; PPA tables read)"
+  caveats: "PDF only; PPA names change between years (Level I/II restructures); detention dollars increasingly flow via reconciliation (P.L. 119-21 $45B) rather than the annual PPA, so read both; CBP surveillance incumbents are private (Anduril) or foreign-listed (Elbit); DHS has been funded by CR for long stretches, muting the enacted column"
+
+- id: approps_supplemental_reconciliation
+  name: Supplemental appropriations and reconciliation bill text (enrolled) — e.g. P.L. 119-21 (H.R. 1, 2025)
+  provider: Congress via api.congress.gov (bill text) + GovInfo (PLAW/BILLS)
+  endpoint: "https://api.congress.gov/v3/bill/{congress}/{type}/{number}/text?format=json -> Formatted XML/HTML (e.g. /bill/119/hr/1/text) ; https://api.congress.gov/v3/law/{congress}/pub/{n} ; GovInfo https://www.congress.gov/119/plaws/publ21/PLAW-119publ21.pdf"
+  access: "free-key:CONGRESS_GOV_API_KEY (already in .env; X-Api-Key header)"
+  cadence: "event-driven: 0-3 supplementals/yr + reconciliation in budget years; text versions land at introduction, passage, enrollment"
+  history: "bill text 1993+ (103rd Congress) via API; enrolled XML for recent Congresses"
+  measures: "dollar amounts appropriated by purpose paragraph, availability period, and sometimes quantities (beds, ships) — the most program-specific money Congress writes"
+  mechanisms: [authorization, pipeline]
+  levels: [federal]
+  lead_thesis: "supplemental/reconciliation money is new, outside the base, often multi-year, and paragraph-level specific; the text is public at introduction weeks-months before enactment and obligation, and the beneficiaries are frequently a short list"
+  lead_time: "1-3 months to enactment; 3-24 months to obligation (multi-year availability)"
+  tickers: [GEO, CXW, HII, GD, KTOS, AVAV, LMT, RTX, LHX, ONDS, RCAT]
+  mapping: "named in document (rare) or purpose paragraph -> incumbent table (e.g. 'small unmanned surface vessel production' -> Saronic (private)/Textron/HII; 'single adult alien detention capacity' -> GEO, CXW, MTC (private))"
+  materiality_basis: "P.L. 119-21 sec. (ICE): '$45,000,000,000 ... for single adult alien detention capacity and family residential center capacity', available FY2025-2029 (~$11B/yr) vs GEO $3.91B + CXW $2.86B combined cap = >100% of cap per year; defense title items: $1.534B small-USV production expansion, $2.1B medium USVs, $1.3B UUV production, $5.6B space-based/boost-phase intercept, $7.2B space-based sensors, $380M LRASM capacity, $250M shipbuilding turbine generators"
+  signal_sketch: "parse amounts + purpose text from the enrolled XML; per paragraph: amount / (sum of mapped incumbents' caps) -> materiality; event-dummy at each text version (introduced, passed chamber, enrolled) with decay; sign + mapped incumbents; L4 research for unmapped paragraphs"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='US', fiscal_year=2025, agency='ICE', program='detention capacity (P.L. 119-21)', amount=45000000, prior_amount=0, published_at=<text version date>, incumbent_ticker=NULL) + security_sentiment per mapped ticker"
+  ladder_fit: "data_landed L4: 'Bill text <H.R. n> v<version>: $<X>B for <purpose> — map beneficiaries' for every paragraph >= $250M; L2 re-emit on enactment"
+  scores: {lead: 3, uniqueness: 2, materiality: 5, cleanliness: 4, build_cost: 4}
+  composite: 28
+  tier: P1
+  validation: "event study CAR(-5,+20) for mapped incumbents at (a) first text posting, (b) chamber passage, (c) enactment; the GEO/CXW-2025 case is the natural pilot (text public May 2025, enacted 2025-07-04) — pre-register that most of the repricing happened at the Nov-2024 election, so test the increment; lead-lag: paragraph $ / cap vs next-4Q revenue surprise"
+  verified: "yes 2026-09-11 (H.R. 1 enrolled XML 1.75 MB fetched via api.congress.gov; $45B ICE paragraph and defense paragraphs read; bill 119/hr/5371 -> P.L. 119-37 and law 119/pub/74 -> H.R. 6938 resolved)"
+  caveats: "headline money (low uniqueness); purposes are often agency-wide ('shipbuilding industrial base'); multi-year availability means obligation timing is the agency's choice — watch the spend plan (P-1 'PL 119-21 Spend Plan' column) rather than the enactment; USLM XML parsing needed for section/paragraph structure"
+
+- id: congress_committee_reports
+  name: Appropriations committee reports (House/Senate) — program-level tables + directive language, via Congress.gov API and GovInfo CRPT
+  provider: House and Senate Committees on Appropriations, published by GPO/LoC
+  endpoint: "list: https://api.congress.gov/v3/committee-report/{congress}/{hrpt|srpt}?format=json&limit=250 ; detail+text: https://api.congress.gov/v3/committee-report/119/hrpt/715/text?format=json -> https://www.congress.gov/119/crpt/hrpt715/generated/CRPT-119hrpt715.htm (and .pdf) ; discovery: POST https://api.govinfo.gov/search {query: 'collection:CRPT \"appropriations bill, 2027\"'} ; committee-hosted early PDFs e.g. https://www.appropriations.senate.gov/imo/media/doc/fy26_ewd_bill_report.pdf"
+  access: "free-key:CONGRESS_GOV_API_KEY (same api.data.gov key works for api.govinfo.gov)"
+  cadence: "12 House + up to 12 Senate reports per cycle, April-September (FY2027 House: MilCon-VA 119-622 04-23, FSGG 623, Ag 632, CJS 652 05-15, Leg 666, E&W 667 05-22, Interior 687 06-05, LHHS 696 06-11, Defense 715 06-26; FY2026 Defense H.Rept 119-162 2025-06-16)"
+  history: "committee reports 1995+ (104th) in CRPT; text/HTML for recent Congresses"
+  measures: "per-line 'Budget Request / Committee Recommendation / Change from Request' tables ($K) mirroring P-1/R-1/CJ lines, plus itemised program increases/decreases with reasons and directive text ('the Committee directs/recommends')"
+  mechanisms: [authorization, recompete_risk]
+  levels: [federal]
+  lead_thesis: "the Change column is a clean signed event on a specific line 4-9 months before enactment (Columbia AP-CY +$75,000K; PrSM -$26,502K 'Increment 2 rate tooling'); directive language names programs to accelerate/terminate; committee-hosted PDFs appear days before GovInfo"
+  lead_time: "3-9 months to enactment; 6-20 months to obligation"
+  tickers: [GD, HII, LMT, KTOS, NPK, SIGA, EBS, GEO, CXW, OSIS]
+  mapping: "program line -> incumbent table (same BLI titles as dod_p1_r1_o1 / agency CJs)"
+  materiality_basis: "H.Rept 119-715 (FY2027 Defense, 2026-06-26): 'COLUMBIA CLASS SUBMARINE [AP-CY] 4,763,342 -> 4,838,342 (+75,000)'; 'PRECISION STRIKE MISSILE 1,226,526 -> 1,200,024 (-26,502)'; 'CTG, 40MM, ALL TYPES 146,105 (0)'; 'AERIAL TARGETS 179,931 (0)'; 'JAVELIN 417,031 (0)'. A +$75M change is 0.7% of HII cap, 0.08% of GD — committee deltas are small relative to the request; the signal is the sign and the reason text"
+  signal_sketch: "parse fixed-width table rows (line no. | title | request | recommendation | change) from the generated HTM; event value = tanh(change/request / 10%) signed; scale by materiality of the FULL recommended line vs incumbent cap; directive sentences -> L3 events; House and Senate marks are two events; the conference (JES) is a third"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='House Appropriations', fiscal_year=2027, agency='Navy', program='COLUMBIA CLASS SUBMARINE [AP-CY]', line_id='hrpt715-1611N-2', amount=4838342, prior_amount=4763342, doc_url, published_at='2026-06-26', incumbent_ticker='GD')"
+  ladder_fit: "data_landed L2: 'H.Rept <n>: <line> <+/-$X>K (<pct>) — <reason>' for |change| >= 10% of request and mapped incumbent; L3 for directive paragraphs naming a single-incumbent program"
+  scores: {lead: 4, uniqueness: 3, materiality: 3, cleanliness: 3, build_cost: 5}
+  composite: 28
+  tier: P1
+  validation: "event study CAR(-5,+20) around report issueDate (and the earlier committee-site PDF date) for incumbents of lines with |change| >= 10%, signed; compare against the request-date CAR from dod_p1_r1_o1 to measure incremental information; lead-lag: recommended line vs enacted (JES) line to test whether the House mark predicts the final number"
+  verified: "yes 2026-09-11 (api.congress.gov committee-report 119/hrpt/162 and 119/hrpt/715 metadata + generated HTM text fetched, 857 KB, program tables read; GovInfo CRPT search returned the FY2026 and FY2027 report lists)"
+  caveats: "tables are fixed-width text in HTML <pre>, occasionally split across pages; Senate reports (srpt) lag the House and some subcommittees skip a report; the recommendation is not the law (see approps_joint_explanatory_statement); the same api.data.gov key is rate-limited 5,000/hr shared with the legislation signal"
+
+- id: doe_nnsa_cj
+  name: "DOE / NNSA Congressional Justification (Vol 1 NNSA: Naval Reactors, Weapons Activities; Vol 3 Nuclear Energy: HALEU; Vol 6 EM)"
+  provider: Department of Energy, Office of the CFO
+  endpoint: "index https://www.energy.gov/cfo/articles/fy-2027-budget-justification (document pages /documents/doe-fy-2027-volume-1-nr, -volume-1-wa, -volume-3-ne, ...) ; FY2026 PDFs https://www.energy.gov/sites/default/files/2025-06/doe-fy-2026-vol-1.pdf (NNSA, 564 pp), .../doe-fy-2026-vol-3.pdf, .../doe-fy-2026-vol-6-em_0.pdf ; NR account also in omb_budget_db_appendix (019-05-0314)"
+  access: "free"
+  cadence: "annual with the President's Budget (FY2027 index posted 2026-04; FY2026 volumes June-Aug 2025)"
+  history: "FY2003+ volumes on energy.gov/cfo"
+  measures: "budget authority by program/subprogram with FY enacted/request and % change; NR: Columbia-class reactor, lab lines (Bettis $641.3M, Knolls $715.7M, Naval Reactors Facility $811.1M in FY2026 request); NE: HALEU availability, advanced reactor demos; EM: site cleanup contracts"
+  mechanisms: [authorization, recompete_risk]
+  levels: [federal]
+  lead_thesis: "NNSA/NE lines are executed by a few sole-source or M&O contractors: BWXT (naval nuclear components + fuel, sole US supplier), Fluor Marine Propulsion (Bettis/Knolls M&O), Centrus (only licensed US HALEU producer), Amentum/Fluor/Jacobs (EM sites); a line change is close to a revenue change for them 12-24 months out"
+  lead_time: "12-24 months to obligation"
+  tickers: [BWXT, FLR, LEU, AMTM, CW]
+  mapping: "program -> incumbent table (NR -> BWXT/FLR; HALEU -> LEU; EM site -> M&O JV parent); DOE prime awards by TAS via usaspending_account_bridge"
+  materiality_basis: "Naval Reactors: $1,946.0M (FY24 = FY25) -> $2,346.0M FY26 request (+$400M, +20.6%) -> $2,394M FY27 (Public Budget Database). BWXT $18.8B cap: +$400M = 2.1% of cap, ~14% of BWXT revenue; FLR $7.5B (lab M&O ~$1.36B/yr). HALEU line not extracted from FY2027 Vol 3 (link not resolved) — LEU $3.77B cap"
+  signal_sketch: "per program line: YoY% request vs enacted; per ticker: tanh(yoy/25%) x exposure (BWXT 1.0 for NR, FLR 0.3, LEU 1.0 for HALEU); event date = volume posting date; re-emit at E&W committee report (FY2027 H.Rept 119-667, 2026-05-22) and JES"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='DOE', agency='NNSA', program='Naval Reactors', line_id='019-05-0314', amount=2346000, prior_amount=1946000, published_at='2025-06', incumbent_ticker='BWXT')"
+  ladder_fit: "data_landed L2: 'DOE CJ: Naval Reactors +20.6% to $2.35B -> BWXT' ; L3 for HALEU/advanced-reactor lines (which awardee?)"
+  scores: {lead: 4, uniqueness: 3, materiality: 3, cleanliness: 4, build_cost: 2}
+  composite: 26
+  tier: P1
+  validation: "event study CAR(-5,+20) for BWXT/FLR/LEU around the volume posting date and the E&W House/Senate report dates, signed by line change, vs matched industrials; lead-lag: NR enacted YoY vs BWXT Government Operations segment revenue surprise next 4Q"
+  verified: "yes 2026-09-11 (FY2026 Vol 1 NNSA PDF 564 pp fetched, NR table read; FY2027 index page fetched but the per-volume PDF links did not resolve through the /documents/ pages; NR FY2027 figure taken from the Public Budget Database)"
+  caveats: "energy.gov document pages are JS-rendered — PDF URLs must be discovered per year; NR budget is stable (rarely a surprise) and BWXT is followed by nuclear analysts; EM contracts are JVs with private partners (mapping to parent share is approximate); FY2027 volume-3 (HALEU) unverified"
+
+- id: omb_budget_db_appendix
+  name: President's Budget — Public Budget Database (budauth/outlays/receipts XLSX) and the Appendix (account-level detail)
+  provider: OMB, mirrored by GPO GovInfo (BUDGET collection)
+  endpoint: "DB: https://api.govinfo.gov/packages/BUDGET-2027-DB/zip (xls/BUDGET-2027-DB-1.xlsx budget authority 5,129 rows, -2 outlays 5,761 rows, -3 receipts) ; package list: https://api.govinfo.gov/collections/BUDGET/{fromDate}?pageSize=100 ; Appendix: https://api.govinfo.gov/packages/BUDGET-2027-APP/granules (38 agency granules, PDF only) + https://www.whitehouse.gov/wp-content/uploads/2026/04/appendix_fy2027.pdf ; whitehouse index https://www.whitehouse.gov/omb/information-resources/budget/appendix/"
+  access: "free-key:api.data.gov key for api.govinfo.gov (the repo's CONGRESS_GOV_API_KEY works); www.govinfo.gov content URLs need no key"
+  cadence: "annual (FY2027 issued 2026-04-03; Mid-Session Review update ~July, BUDGET-2027-MSR); DB columns FY1976-FY2031"
+  history: "Public Budget Database FY1976+ by account (one row per account x BEA category); Appendix FY1998+ on GovInfo"
+  measures: "budget authority and outlays by agency/bureau/account/subfunction/BEA category, actual PY, estimated CY, request BY + 4 outyears; Appendix: per-account program-activity tables, obligations by object class, and appropriations language"
+  mechanisms: [authorization]
+  levels: [federal]
+  lead_thesis: "account-level authority is the top of the funnel: a request that doubles an account (SCN 017-1611 $24.6B FY26 -> $60.2B FY27 request; Naval Reactors $2.04B -> $2.39B) precedes every line-item and award change under it; the DB is the cleanest machine-readable budget file the government publishes"
+  lead_time: "12-36 months to obligation (outyears give a 5-year path)"
+  tickers: []  # account level; mapping needs the TAS bridge or a line-item source
+  mapping: "account (agency-bureau-account code = the TAS main account) -> usaspending_account_bridge -> top recipients -> resolve"
+  materiality_basis: "SCN (007-15-1611) budget authority $27.5B FY24, $29.4B FY25, $24.6B FY26, $60.2B FY27 request (+ a second $5.6B row); recipients FY24 by TAS: HII $1.86B + $1.29B, Fluor Marine Propulsion $1.62B, Electric Boat $1.42B, Marinette Marine $1.12B -> HII ($11.2B cap) receives ~30% of SCN obligations, i.e. an account YoY of +$35B is >100% of HII's cap — but the whole market reads the shipbuilding topline"
+  signal_sketch: "per account: YoY% of BY request vs CY estimate and of CY vs PY actual; distribute to recipients by trailing-3-yr obligation share from the TAS bridge; value = tanh(yoy/30%) x share x (account $/cap) bucket; date = budget release"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='US', fiscal_year=2027, agency='Navy', program='Shipbuilding and Conversion, Navy', line_id='007-15-1611', amount=60176000, prior_amount=24587000, doc_url=BUDGET-2027-DB, published_at='2026-04-03', incumbent_ticker=NULL)"
+  ladder_fit: "data_landed L2: 'PB2027: account <name> <yoy>% ($<a>B -> $<b>B); top recipients <list>' for accounts >= $500M with |yoy| >= 25%"
+  scores: {lead: 5, uniqueness: 2, materiality: 2, cleanliness: 2, build_cost: 5}
+  composite: 25
+  tier: P1
+  validation: "lead-lag: account BA YoY (request and enacted) vs trailing-share-weighted recipient revenue surprise next 4-8Q; event study around budget release for recipient baskets by account, excluding top-6 primes"
+  verified: "yes 2026-09-11 (BUDGET-2027-DB zip downloaded, three XLSX parsed with headers FY1976-FY2031; BUDGET-2027-APP granule list + a granule summary fetched; whitehouse.gov appendix page lists appendix_fy2027.pdf)"
+  caveats: "account level only (no program lines); request vs enacted diverge in CR years; the DB restates prior years; Appendix granules are PDF (no HTML/XML) — program-activity tables need a PDF parser; the legacy 'BUDGET-2026-DB' package does not exist on GovInfo (FY2026 budget was released piecemeal) — expect gaps in odd years"
+
+- id: approps_joint_explanatory_statement
+  name: Joint explanatory statements / conference tables for enacted appropriations (Congressional Record)
+  provider: House Committee on Appropriations (Rules Committee print), printed in the Congressional Record; GovInfo CREC
+  endpoint: "GovInfo search POST https://api.govinfo.gov/search {query: 'collection:CREC \"joint explanatory statement\" \"H.R. 6938\"'} -> granule e.g. https://www.govinfo.gov/content/pkg/CREC-2026-01-08/html/CREC-2026-01-08-pt1-PgH151.htm (628 KB) ; api.congress.gov/v3/congressional-record for daily issues ; House Rules Committee posts the PDF at bill filing (rules.house.gov)"
+  access: "free-key:api.data.gov key for search; CREC HTML needs no key"
+  cadence: "event-driven at enactment (FY2026: CR + 3 bills P.L. 119-37; CJS/E&W/Interior minibus H.R. 6938 -> P.L. 119-74, JES printed 2026-01-08)"
+  history: "CREC 1994+ on GovInfo; explanatory statements as CREC granules since omnibus practice began (~FY2009)"
+  measures: "final enacted dollar tables per line (same layout as committee reports), 'the agreement provides/directs' language that binds the agency"
+  mechanisms: [authorization, recompete_risk]
+  levels: [federal]
+  lead_thesis: "the enacted line is the number the agency will obligate; the JES is public 2-7 days before final passage and resolves House-vs-Senate disagreements (the only new information vs the two reports)"
+  lead_time: "days to enactment; 3-12 months to obligation"
+  tickers: [BWXT, GD, HII, SIGA, GEO, CXW, OSIS]
+  mapping: "program line -> incumbent table (same as congress_committee_reports)"
+  materiality_basis: "CREC-2026-01-08-pt1-PgH151 carries the E&W tables (Naval Reactors, Weapons Activities, Nuclear Energy) for P.L. 119-74; materiality identical to the underlying line (see doe_nnsa_cj), incremental info = final vs House/Senate marks"
+  signal_sketch: "parse fixed-width tables; event value = tanh((enacted - request)/request / 10%) signed, re-scaled by line materiality; also a 'resolution' feature: enacted vs max(House, Senate) to capture surprise"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='enacted', fiscal_year, agency, program, line_id='<PL>-<line>', amount, prior_amount=<request>, doc_url=CREC granule, published_at, incumbent_ticker)"
+  ladder_fit: "data_landed L2: 'JES <bill>: <line> enacted $<X>K vs request $<Y>K (<pct>)' for mapped lines with |delta| >= 10%"
+  scores: {lead: 3, uniqueness: 3, materiality: 3, cleanliness: 3, build_cost: 3}
+  composite: 24
+  tier: P1
+  validation: "event study CAR(-5,+20) around JES posting for lines where enacted differs from BOTH marks by >= 10%; compare to CAR at the House mark to measure how much is already priced"
+  verified: "yes 2026-09-11 (GovInfo CREC search found the H.R. 6938 explanatory statement; granule HTML fetched, E&W account tables seen)"
+  caveats: "search-based discovery (no structured 'JES' type in the API); tables split across CREC pages; in CR/shutdown years there is no JES for months; text is dense fixed-width — same parser as committee reports"
+
+- id: nasa_cj
+  name: NASA FY Budget Estimates (Congressional Justification, single volume)
+  provider: NASA Office of the CFO
+  endpoint: "https://www.nasa.gov/wp-content/uploads/2026/04/fiscal-year-2027-full-budget-request.pdf (384 pp) ; index https://www.nasa.gov/fiscal-year-2027-budget-request/ and https://www.nasa.gov/budgets-plans-and-reports/ ; FY2026 https://www.nasa.gov/wp-content/uploads/2025/05/fy-2026-budget-technical-supplement-002.pdf"
+  access: "free"
+  cadence: "annual with the President's Budget (FY2027 posted April 2026)"
+  history: "FY2000+ on nasa.gov (previous-years page)"
+  measures: "budget authority by mission directorate/theme/program/project with FY25 actual, FY26 enacted, FY27 request + 4 outyears; project pages list schedule, and some list prime contractor and location (e.g. 'Orion Main Engine — L3Harris, Redmond, WA')"
+  mechanisms: [authorization, recompete_risk]
+  levels: [federal]
+  lead_thesis: "NASA is one of the few civilian CJs that prints project-level outyears and sometimes vendor names; program cancellations (SLS $1,412.6M FY27 -> $0 after) and new commercial lines (Commercial LEO Development $299.7M FY27 -> $599.8M FY29; Commercial Mars Payload Services) are dated, signed events for a small set of space small/mid caps"
+  lead_time: "6-18 months to task order / milestone payment"
+  tickers: [LUNR, RKLB, RDW, FLY, VOYG, LHX, BA, NOC, LMT]
+  mapping: "named in document where printed; else program -> incumbent table (CLPS task-order holders LUNR/FLY/Astrobotic(private); Commercial LEO: VOYG/Starlab, Axiom, Vast (private); HLS: SpaceX, Blue Origin (private))"
+  materiality_basis: "'Lunar Discovery and Exploration' (CLPS parent) $204.0M FY27 (outyears 218.8/234.2/234.6/234.6); one CLPS task order ~$100M = 2% of LUNR ($4.96B) or FLY ($5.08B); 'Commercial LEO Development' $299.7M FY27 -> $599.8M FY29 vs VOYG $2.22B (Starlab partner); HLS $1,518.5M FY27 (private primes); SLS $1,412.6M FY27 then $0 — BA/NOC/LHX exposure immaterial vs cap"
+  signal_sketch: "per project: YoY% and outyear slope; per ticker: tanh(yoy/50%) x share; cancellation -> -1 x (project $ x share / cap); date = CJ posting; re-emit at CJS committee report (FY2027 H.Rept 119-652, 2026-05-15)"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='NASA', agency='ESDMD', program='Commercial LEO Development', line_id='NASA-CLD', amount=299700, prior_amount=NULL, published_at='2026-04', incumbent_ticker=NULL)"
+  ladder_fit: "data_landed L3: 'NASA FY27 CJ: <project> $<X>M (<yoy>%), vendor <name/unknown>' for space small caps; L4 for new commercial programs (who is contracted?)"
+  scores: {lead: 4, uniqueness: 3, materiality: 2, cleanliness: 3, build_cost: 3}
+  composite: 24
+  tier: P1
+  validation: "event study CAR(-5,+20) around CJ posting for LUNR/FLY/RDW/VOYG signed by their mapped project lines vs a space-SPAC control basket; lead-lag: project request YoY vs next-4Q revenue surprise; small N — treat as exploratory"
+  verified: "yes 2026-09-11 (FY2027 384-pp PDF fetched; project tables and a vendor/location line read)"
+  caveats: "one large PDF with restructured line names between years ('--' in prior-year columns after reorganisations); most big-dollar programs go to private primes (SpaceX, Blue Origin); RKLB is now a $62B name — no longer small-cap; NASA appropriations are chronically CR-funded, so the request is a weak predictor of enacted"
+
+- id: va_cj
+  name: VA Budget Submission (Volumes 1-5 + Budget in Brief)
+  provider: Department of Veterans Affairs, Office of Budget
+  endpoint: "index https://www.va.gov/budget/products.asp ; FY2027 https://department.va.gov/wp-content/uploads/2026/04/{2027-BiB,Volume-1,Volume-2,Volume-3,Volume-4,Volume-5}.pdf (Vol 3 = Benefits, 369 pp)"
+  access: "free"
+  cadence: "annual with the President's Budget (FY2027 posted April 2026)"
+  history: "FY2005+ on va.gov/budget/products.asp"
+  measures: "account and program-level budget authority (Medical Services, Community Care, EHRM, VBA GOE), program narratives with workload (exams completed, claims), object-class tables; e.g. 'Contract Exam Pilot Program - VBA' printed 8,149,021 (FY25) / 6,866,840 (FY26) / 8,427,639 (FY27 request) [units as printed]"
+  mechanisms: [authorization, recompete_risk]
+  levels: [federal]
+  lead_thesis: "VA is the largest civilian buyer of outsourced services with a handful of listed incumbents (Maximus disability exams; Oracle EHRM; Optum/UNH community-care TPA); program-line changes precede task orders by 6-12 months"
+  lead_time: "6-12 months"
+  tickers: [MMS, ORCL, UNH]
+  mapping: "program -> incumbent table (MDE vendors: Maximus/VES, QTC (private), LHI/Optum; EHRM: Oracle)"
+  materiality_basis: "Maximus ($2.93B cap) derives a large share of revenue from VA MDE contracts; the printed Contract Exam line moves +$1.56B-equivalent between FY26 and FY27 request if the volume's $K convention holds (unit not independently confirmed for this line) — materiality provisional"
+  signal_sketch: "per program line: YoY%; per ticker: tanh(yoy/25%) x exposure (MMS 1.0 for MDE); event date = volume posting; re-emit at MilCon-VA committee report (FY2027 H.Rept 119-622, 2026-04-23)"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction='VA', agency='VBA', program='Contract Exam Pilot Program', line_id='VA-V3-CEPP', amount=8427639, prior_amount=6866840, published_at='2026-04', incumbent_ticker='MMS')"
+  ladder_fit: "data_landed L3: 'VA FY27 Vol 3: contract exams $<X> (<yoy>%) -> MMS' (confirm units first)"
+  scores: {lead: 3, uniqueness: 3, materiality: 3, cleanliness: 2, build_cost: 2}
+  composite: 22
+  tier: P1
+  validation: "event study CAR(-5,+20) for MMS around VA volume posting and MilCon-VA report dates signed by the exam line; lead-lag vs MMS U.S. Federal segment revenue surprise"
+  verified: "yes 2026-09-11 (FY2027 Volume-1 and Volume-3 PDFs fetched; contract-exam lines read on Vol 3 pp.160-166)"
+  caveats: "five large PDFs; mandatory (Compensation & Pensions) vs discretionary lines mix; the exam line's unit was not confirmed; VA MDE contracts are multi-award (share unknown without USAspending); ORCL/UNH exposure immaterial vs cap"
+
+- id: continuing_resolutions
+  name: Continuing resolutions, anomalies and shutdown timing
+  provider: Congress (bill text via api.congress.gov) + OMB (anomalies letter)
+  endpoint: "https://api.congress.gov/v3/bill/119/hr/5371?format=json (Continuing Appropriations ... Act, 2026 -> P.L. 119-37) and /text ; OMB anomalies letters on https://www.whitehouse.gov/omb/ (not fetched)"
+  access: "free-key:CONGRESS_GOV_API_KEY"
+  cadence: "event-driven, typically Sep-Dec; multiple CRs per FY"
+  history: "bill text 1993+"
+  measures: "CR duration, rate (prior-year level), anomalies (specific programs allowed new starts/rate increases), and the enactment date of full-year bills"
+  mechanisms: [recompete_risk]
+  levels: [federal]
+  lead_thesis: "a CR freezes new starts and production-rate increases: programs with a large requested ramp (PrSM +150%, SCN +$35B, TSA CT 7x) cannot obligate the increase until full-year enactment — bearish the ramping incumbent for the CR's duration, reversed by an anomaly that names the program"
+  lead_time: "0-3 months (coincident with the CR), 3-9 months for the ramp release"
+  tickers: []  # applies to every ramping line in the other records
+  mapping: "program (anomaly text) -> incumbent table; otherwise a multiplier on gov_budget_lines rows with a large request-vs-enacted gap"
+  materiality_basis: "macro/timing effect; no single-ticker event — the FY2026 lapse (Oct-Nov 2025) delayed every FY2026 ramp in this chapter by ~6 weeks"
+  signal_sketch: "state variable: CR_active(agency) with end date; while active, scale down authorization signals on lines whose request > PY enacted x 1.1; anomaly text names -> +event for the named program"
+  pipeline_fit: "no new table — a calendar/state input to the scorer; anomalies -> security_sentiment events"
+  ladder_fit: "data_landed L2: 'CR <bill> enacted through <date>; anomalies: <list>'"
+  scores: {lead: 3, uniqueness: 3, materiality: 1, cleanliness: 1, build_cost: 4}
+  composite: 19
+  tier: P2
+  validation: "conditional test: CAR of ramping-line incumbents from CR enactment to full-year enactment vs non-ramping peers; anomaly-named programs vs un-named"
+  verified: "yes 2026-09-11 (bill 119/hr/5371 resolved to P.L. 119-37 via API; anomalies letter not fetched)"
+  caveats: "CR status is widely known; anomalies lists live in OMB letters and Rules Committee prints (no structured feed); the value is as a gate on other signals, not as a signal"
+
+- id: cbo_cost_estimates
+  name: CBO cost estimates (bill-level spending/authorization estimates)
+  provider: Congressional Budget Office
+  endpoint: "RSS https://www.cbo.gov/publications/all/rss.xml (cost-estimate items with /publication/{id} links) ; HTML https://www.cbo.gov/cost-estimates (403 to non-browser clients) ; PDFs under https://www.cbo.gov/system/files/..."
+  access: "free"  # pages bot-blocked; RSS open
+  cadence: "several per week when Congress is in session"
+  history: "1990s+ on cbo.gov"
+  measures: "estimated budget authority/outlays by year for a reported bill, direct-spending effects, sometimes program-level ('$X for procurement of Y')"
+  mechanisms: [authorization]
+  levels: [federal]
+  lead_thesis: "an estimate arrives when a bill is reported from committee — months before any appropriation; for authorization bills that create a program with a known vendor, the estimate quantifies the money first"
+  lead_time: "6-24 months (many bills die)"
+  tickers: []
+  mapping: "bill -> program -> incumbent table (rarely resolvable)"
+  materiality_basis: "none observed in the sample (recent items: GPO Modernization Act, USCP Empowerment Act, Veteran Infection Prevention Act — no listed vendor)"
+  signal_sketch: "parse RSS -> estimate PDF -> $ by year; emit only when the bill's policy area maps to a sector (reuse legislation_canonical sector tilt) — a sector-level tilt, not a ticker event"
+  pipeline_fit: "security_sentiment sector-tilt rows (source='cbo_estimate'); no gov_budget_lines row"
+  ladder_fit: "data_landed L3 only for estimates >= $1B naming a program with a listed incumbent"
+  scores: {lead: 4, uniqueness: 3, materiality: 1, cleanliness: 1, build_cost: 2}
+  composite: 19
+  tier: P2
+  validation: "sector-basket CAR around estimate publication for bills that later became law vs those that did not"
+  verified: "yes 2026-09-11 (RSS feed fetched with current cost-estimate items; cbo.gov HTML pages returned 403 for both curl and WebFetch)"
+  caveats: "bot-blocked site (RSS + PDF only); bill-level, vendor-blind; low base rate of enactment"
+
+- id: usaspending_account_bridge
+  name: USAspending federal-account -> recipient bridge (infrastructure for program -> incumbent mapping)
+  provider: Treasury / USAspending.gov API v2
+  endpoint: "GET https://api.usaspending.gov/api/v2/federal_accounts/{AID-MAIN}/ (e.g. 017-1611: FY2026 obligations $37.3B, resources $59.7B, child TAS list) ; POST https://api.usaspending.gov/api/v2/search/spending_by_category/recipient/ with filters {time_period, award_type_codes:[A,B,C,D], treasury_account_components:[{aid:'017', main:'1611'}]} ; POST /api/v2/federal_accounts/ (list, 2,263 accounts) ; POST /api/v2/search/spending_by_award/ same filter for award IDs"
+  access: "free"  # anonymous; no key
+  cadence: "daily (File C linkage refreshes with agency submissions; monthly/quarterly DATA Act cycles)"
+  history: "FY2008+ (API time_period floor 2007-10-01); File C account linkage reliable FY2017+"
+  measures: "obligations by recipient (parent/child names, UEI) under a Treasury account, by FY; award IDs, PoP dates, PSC/NAICS"
+  mechanisms: [award, outlay]
+  levels: [federal]
+  lead_thesis: "not a signal — the join that turns an account/line in any record above into an incumbent share table (trailing-3-yr obligation share per recipient), then recipient -> ticker via chapter 00"
+  lead_time: "trailing (obligations lag authority by 6-30 months)"
+  tickers: [HII, GD, FLR]
+  mapping: "recipient name/UEI -> parent -> resolve (chapter 00); output = incumbent_ticker + share for gov_budget_lines"
+  materiality_basis: "SCN 017-1611 FY2024 obligations by recipient: Huntington Ingalls Inc $1.86B + Huntington Ingalls Incorporated $1.29B, Fluor Marine Propulsion $1.62B, Electric Boat $1.42B, Marinette Marine $1.12B — HII ~30% share of a ~$10B/yr FY2024 slice"
+  signal_sketch: "none directly; produces incumbent_share(account, recipient, fy) used by every authorization record; the change in share itself is a recompete feature (chapter 02)"
+  pipeline_fit: "feeds gov_budget_lines.incumbent_ticker; could persist as gov_account_incumbents(account, fy, recipient, ticker, obligated, share)"
+  ladder_fit: "L4 tool: 'usaspending_account_recipients(account, fy)' alongside the existing usaspending_awards tool"
+  scores: {lead: 1, uniqueness: 2, materiality: 2, cleanliness: 4, build_cost: 5}
+  composite: 19
+  tier: P2
+  validation: "n/a (infra); coverage test: share of FY2024 obligations under DoD procurement accounts that resolve to a ticker"
+  verified: "yes 2026-09-11 (federal_accounts/017-1611 GET and spending_by_category/recipient POST returned real rows; NOTE the documented 'tas_codes' filter returned empty results — use 'treasury_account_components')"
+  caveats: "account-level only (no P-1 line granularity — lines share a TAS); recipient names are messy (two HII spellings above); the 'federal_account_ids' filter appeared to be ignored in one test; File C linkage incomplete for some agencies; large POSTs are slow (60-90 s)"
+
+- id: crs_gao_trackers
+  name: CRS appropriations status reports (via Congress.gov API) and GAO appropriations-law/budget products
+  provider: Congressional Research Service (LoC) ; Government Accountability Office
+  endpoint: "https://api.congress.gov/v3/crsreport?format=json&limit=250 (14,107 reports; e.g. R49344 'Status of FY2027 LHHS Appropriations' 2026-09-08, R49342 'DHS Appropriations: FY2027 Provisions', R49046 'E&W Appropriations: Funding History') ; https://crsreports.congress.gov/AppropriationsStatusTable (403 to non-browser clients) ; https://www.gao.gov/legal/appropriations-law (403)"
+  access: "free-key:CONGRESS_GOV_API_KEY for the API; CRS/GAO sites bot-block"
+  cadence: "CRS status reports updated at each appropriations action; GAO annual (Weapon Systems Annual Assessment ~June)"
+  history: "CRS products in the API 2010s+; GAO 1990s+"
+  measures: "narrative + tables of request vs House vs Senate vs enacted by bill/account; enactment dates; GAO program cost/schedule baselines"
+  mechanisms: [authorization]
+  levels: [federal]
+  lead_thesis: "calendar infrastructure: tells the pipeline which bills are enacted/CR'd and when — no ticker signal of its own"
+  lead_time: "coincident"
+  tickers: []
+  mapping: "none"
+  materiality_basis: "none"
+  signal_sketch: "none; use to populate the appropriations-calendar state (see 00-cross-cutting.md) and to QA parsed committee-report tables"
+  pipeline_fit: "calendar/state input; no table"
+  ladder_fit: "none"
+  scores: {lead: 2, uniqueness: 2, materiality: 1, cleanliness: 1, build_cost: 4}
+  composite: 15
+  tier: P2
+  validation: "n/a"
+  verified: "partial 2026-09-11 (api.congress.gov/v3/crsreport returned current FY2027 appropriations status reports; crsreports.congress.gov and gao.gov returned 403 for curl and WebFetch)"
+  caveats: "CRS PDFs need a follow-up fetch from the API's document links; GAO unreachable from this box; both are secondary to the primary documents above"

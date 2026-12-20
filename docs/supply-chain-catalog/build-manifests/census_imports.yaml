@@ -1,0 +1,98 @@
+# Build manifest — census_imports loader
+# Declares what the coordinator must wire into the SHARED registries (this loader
+# touches no shared file itself). Loader: src/dataset/census_imports.py.
+# Provider: US Census Bureau International Trade API (timeseries/intltrade/imports/hs).
+# Mechanism: volume_demand (physical import flow leads US sell-through).
+
+loader:
+  id: census_imports
+  module: src.dataset.census_imports
+  loaders_name: census_imports          # key to add to src/dataset/build.py LOADERS
+  entrypoint: load                       # load(cfg, *, limit=None, shard=None) -> LoaderResult
+  source_tag: census_imports             # staging/<source>/ dir + LoaderResult.source
+  provider: US Census Bureau International Trade API
+  endpoint: "https://api.census.gov/data/timeseries/intltrade/imports/hs?get=GEN_VAL_MO,GEN_QY1_MO,CTY_CODE,CTY_NAME,I_COMMODITY,time&COMM_LVL=HS6&I_COMMODITY=<HS>&time=YYYY-MM&key=<CENSUS_API_KEY>"
+  access: >
+    free; the /hs timeseries endpoint REQUIRES a CENSUS_API_KEY (the bare query
+    redirects to missing_key.html). An optional key also raises rate limits.
+    Missing key -> loader degrades to status='gated' with 0 rows (no crash).
+  secret: CENSUS_API_KEY                 # read from env via os.environ (not Secrets dataclass)
+  cadence: monthly (Census FT900, ~5 weeks after month-end)
+  verified:
+    variables_confirmed: [GEN_VAL_MO, GEN_QY1_MO, CTY_CODE, CTY_NAME, COMM_LVL, I_COMMODITY, time]
+    comm_lvl_values: [HS2, HS4, HS6, HS10]
+    gen_val_mo: "General Imports, Total Value (USD, monthly)"
+    gen_qy1_mo: "General Imports, Quantity 1 (monthly)"
+    response_shape: "JSON array-of-arrays; row 0 = header (variable names), rest = values"
+
+# --------------------------------------------------------------------------- #
+# Target table (coordinator adds to src/storage/dataset_db.py SCHEMA + TABLES)
+# --------------------------------------------------------------------------- #
+target_table: import_flow
+new_table: true
+ddl: |
+  CREATE TABLE IF NOT EXISTS import_flow (
+      hs_code   TEXT,
+      country   TEXT,
+      date      TEXT,
+      value_usd REAL,
+      qty       REAL,
+      source    TEXT,
+      PRIMARY KEY (hs_code, country, date)
+  );
+columns:
+  hs_code: TEXT          # HS commodity code (chapter 2-digit or 6-digit subheading)
+  country: TEXT          # CTY_NAME (falls back to CTY_CODE)
+  date: TEXT             # month-start 'YYYY-MM-01'
+  value_usd: REAL        # GEN_VAL_MO — general imports total customs value, USD
+  qty: REAL              # GEN_QY1_MO — general imports first quantity
+  source: TEXT           # constant 'census'
+primary_key: [hs_code, country, date]
+# Natural key is the PRIMARY KEY itself; merge UPSERT can key on it directly (no
+# uid hash needed — this is a dimension-like monthly fact, not an append-only event).
+
+# --------------------------------------------------------------------------- #
+# config.yaml block (coordinator adds under a top-level `supply_chain:` section)
+# --------------------------------------------------------------------------- #
+config_block:
+  supply_chain:
+    census_imports:
+      # HS codes per sector (VERIFIED against api.census.gov). I_COMMODITY accepts
+      # a 2-digit chapter or 6-digit subheading; the loader infers COMM_LVL from
+      # the digit count (2->HS2, 4->HS4, 6->HS6, 10->HS10).
+      hs_codes:
+        - "3304"   # beauty / cosmetics (beauty/makeup/skincare preparations)
+        - "61"     # apparel — knitted or crocheted
+        - "62"     # apparel — not knitted or crocheted (woven)
+        - "9018"   # medical / surgical / dental instruments & appliances
+        - "4015"   # articles of vulcanised rubber — incl. rubber/surgical gloves
+        - "2941"   # antibiotics (active pharmaceutical ingredients)
+      months: 12   # rolling lookback window (complete months, most recent first)
+
+# --------------------------------------------------------------------------- #
+# Rate limit (coordinator adds under dataset.rate_limits in config.yaml)
+# --------------------------------------------------------------------------- #
+rate_limit:
+  key: census_imports        # dataset.rate_limits.census_imports
+  sleep_seconds: 0.5
+  max_calls_per_run: 200     # caps (hs_codes x months) calls/run; resumes via daily parquet cache
+
+# --------------------------------------------------------------------------- #
+# Staging contract
+# --------------------------------------------------------------------------- #
+staging:
+  path: data/staging/census_imports/import_flow.parquet
+  writer: base.write_staging(paths["staging"], "census_imports", "import_flow", df)
+  note: loader WRITES staging parquet ONLY; merge.py is the sole DB writer.
+
+# --------------------------------------------------------------------------- #
+# Verification
+# --------------------------------------------------------------------------- #
+tests: tests/test_supply_census_imports.py   # network-free transform tests
+smoke: >
+  Live single-call check needs CENSUS_API_KEY. With no key the /hs endpoint
+  returns the missing_key.html page (HTTP 200, HTML body) -> smoke=skipped.
+ticker_map_note: >
+  HS codes are NOT company-split. A downstream scorer maps hs_code/sector -> tickers
+  on read (e.g. 3304 -> [ELF, EL]; 9018 -> medical-device names; 2941 -> generic
+  pharma). That mapping is out of scope for this data-gathering loader.

@@ -1,0 +1,356 @@
+# Chapter 00 — Cross-cutting: vendor->ticker mapping, materiality, fiscal calendars, shared infrastructure.
+# Every record here is INFRASTRUCTURE other chapters (01-06) cite by id; they score as infra
+# (spec §5: "an infra record scores as infrastructure; the derived signal records built on it
+# are what get ranked"). composite = 2*lead + 2*uniqueness + 2*materiality + cleanliness + build_cost (max 40)
+# tier: P0 >=30, P1 20-29, P2 <20. Unverified sources are capped at P1. Sorted P1 -> P2 (no P0: infra).
+# verified = "yes 2026-09-11" only where the agent fetched the endpoint and saw real rows on that date.
+
+- id: sam_opportunities_bulk
+  name: SAM.gov Contract Opportunities — daily public CSV extract (ContractOpportunitiesFullCSV.csv)
+  provider: GSA / SAM.gov (Data Services -> Contract Opportunities -> datagov, Public)
+  endpoint: "https://s3.amazonaws.com/falextracts/Contract%20Opportunities/datagov/ContractOpportunitiesFullCSV.csv ; listing: https://sam.gov/api/prod/fileextractservices/v1/api/listfiles?domain=Contract%20Opportunities/datagov&privacy=Public ; history archive under .../datagov/historical/"
+  access: "free"  # no key, no login; S3 object, supports HTTP Range (verified 206)
+  cadence: "daily (Last-Modified 2026-09-11 03:30 UTC; ~250 MB full file, rewritten each night)"
+  history: "active + recently archived notices in the full file; 'historical' folder holds FY archives back to FBO era (2020 cut-over)"
+  measures: "one row per notice: NoticeId, Title, Sol#, Department/Ind.Agency, Sub-Tier, Office, PostedDate, Type (Sources Sought | Presolicitation | Solicitation | Award Notice | Special Notice | Justification ...), BaseType, ArchiveDate, SetASide, ResponseDeadLine, NaicsCode, ClassificationCode (PSC), PopState/City, Active, AwardNumber, AwardDate, Award$, Awardee, Link, Description"
+  mechanisms: [pipeline, award, recompete_risk]
+  levels: [federal]
+  lead_thesis: "the same notice stream as the keyed API (sam_opportunities_api) without the key or the 10/day quota: sources-sought -> presolicitation -> solicitation -> award notice is the federal pipeline calendar; Award Notice rows carry Awardee + Award$ (an award feed that precedes USAspending's FPDS lag by days-weeks)"
+  lead_time: "sources sought: 3-12 months before award; solicitation: 1-6 months; award notice: 0-30 days before FPDS/USAspending"
+  tickers: []  # infra; chapter 02 maps Awardee -> ticker via the chain in 00-cross-cutting.md
+  mapping: "Awardee (award notices) -> vendor_name -> resolve (parent step first); for pre-award stages: Sol# / NaicsCode / Office -> incumbent table (prior USAspending awards for the same office+NAICS/PSC)"
+  materiality_basis: "row-level Award$ / securities.market_cap; e.g. CBP 70B01C26C00000012 $176.7M to Bowman Consulting ($527.5M cap) = 33.5%"
+  signal_sketch: "diff yesterday's vs today's file -> new/changed NoticeId rows; stage transitions become dated events per (office, NAICS) with est value where stated; +1 named incumbent on solicitation for a program it holds (recompete-win prior), -1 incumbent when a recompete is reissued full-and-open; award notices -> +1 awardee sized by Award$/market_cap"
+  pipeline_fit: "gov_pipeline(level='federal', jurisdiction='US', agency=Sub-Tier, notice_id=NoticeId, stage=Type, title, naics=NaicsCode, est_value=Award$ or null, est_award_date=ResponseDeadLine-derived, incumbent_ticker, published_at=PostedDate, url=Link)"
+  ladder_fit: "data_landed L2: 'sam_opps: N new notices (day)' per load; per-row L3 event for award notices whose Award$/market_cap >= 5% with tickers=[T] (needs the per-row emission pattern described in 00-cross-cutting.md §6)"
+  scores: {lead: 4, uniqueness: 3, materiality: 3, cleanliness: 2, build_cost: 4}
+  composite: 26
+  tier: P1
+  validation: "event-study CAR(-5,+20) on award-notice PostedDate for mapped awardees vs same-sector cap-matched controls, bucketed by Award$/market_cap; recompete test: incumbent CAR from solicitation PostedDate to award"
+  caveats: "250 MB daily re-download (no delta file: diff locally); Awardee is free text (no UEI in this extract); Award$ often blank or a ceiling; Description column is long HTML-ish text; the API adds uiLink/organization hierarchy but nothing needed for the signal"
+  verified: "yes 2026-09-11"
+
+- id: usaspending_api
+  name: USAspending API v2 — award search, award detail, recipient profile/children, IDV amounts, spending-by-recipient
+  provider: U.S. Department of the Treasury (Bureau of the Fiscal Service) — FPDS (contracts) + FABS (assistance) mirror
+  endpoint: "POST https://api.usaspending.gov/api/v2/search/spending_by_award/ ; GET /api/v2/awards/<generated_internal_id>/ ; GET /api/v2/recipient/<recipient_hash>/?year=latest ; GET /api/v2/recipient/children/<PARENT uei|duns>/?year=latest ; GET /api/v2/idvs/amounts/<generated_internal_id>/ ; POST /api/v2/search/spending_by_category/recipient/ ; POST /api/v2/autocomplete/recipient/ ; docs https://api.usaspending.gov/docs/endpoints"
+  access: "free"  # anonymous POST/GET, no key; no documented rate limit (repo ladder throttles to 1 req/s: src/research/ext_tools.py)
+  cadence: "daily refresh (FPDS feed; contracts appear ~1-30 days after signature, DoD 90-day delay on many actions); FABS assistance ~monthly"
+  history: "FY2008-present awards (transactions back to FY2001 for some); recipient profiles by FY"
+  measures: "per award: Award Amount (total obligation), Total Outlays, Start/End Date, Period of Performance Current End Date (recompete date), Contract Award Type, NAICS, PSC, Recipient Name/UEI/DUNS, recipient_id (hash -C child / -P parent); award detail adds base_and_all_options (CEILING), base_exercised_options, total_obligation, parent_recipient_uei; idvs/amounts adds child_award_count, child_award_total_obligation, child_award_base_and_all_options_value, child_award_total_outlay"
+  mechanisms: [award, recompete_risk, outlay]
+  levels: [federal]
+  lead_thesis: "the INCUMBENT TABLE and the RECOMPETE CALENDAR: prior awards by (agency, NAICS/PSC, office) name the listed incumbent for a program; Period of Performance end dates put a date on incumbency risk; IDIQ ceiling minus obligated-through-orders is latent cash; award rows themselves are coincident (already in Quiver gov_contracts)"
+  lead_time: "awards: ~0 (lags signature 1-30 d); PoP end dates: known years ahead (recompete lead 6-18 months); IDIQ remaining ceiling: months-years"
+  tickers: [LMT, MMS, BWMN, DLHC, WYY, TLS, PSN]  # examples fetched 2026-09-11; any listed recipient
+  mapping: "Recipient UEI -> award detail recipient.parent_recipient_uei -> recipient/children/<parent_uei> (33 Lockheed children) -> parent name -> resolve (SEC company_tickers.json); parent step is mandatory: operating-subsidiary names fail resolve at threshold 88 (see 00-cross-cutting.md §2)"
+  materiality_basis: "LMT W31P4Q26C0013 $4.761B PATRIOT (Army, 2026-04-09) / $117.77B = 4.0%; MMS 91003126F0018 $171.96M (ED FSA loan-servicing O&M TO, 2026-04-01) / $2.925B = 5.9%; BWMN 70B01C26C00000012 $176.68M (CBP, 2025-12-23) / $527.5M = 33.5%"
+  signal_sketch: "(a) incumbent table: sum obligations by (parent ticker, awarding sub-agency, NAICS-4, PSC-2) over trailing 3 FY -> share of that cell; (b) recompete: for each incumbent ticker, cash with PoP end in next 180 d / market_cap -> -1 * ratio (risk), flipped to +ratio on re-award; (c) IDIQ latent cash: (base_and_all_options - child_award_total_obligation) * trailing 3-yr burn share, ignore ceilings >= 1e11 (placeholders); (d) new-award ratio: Award Amount/PoP years / market_cap, event-dated by date_signed, +1 * ratio"
+  pipeline_fit: "gov_pipeline for PoP-end recompete rows (stage='recompete_due', est_value=trailing annual obligation, est_award_date=PoP end); gov_outlays(level='federal', agency, vendor_name, ticker, period=FY-month, amount=Total Outlays delta, source='usaspending') for outlay deltas; award rows stay in existing gov_contracts (source='usaspending' beside 'quiver_bulk'); NEW vendor_map (see 00-cross-cutting.md §6) holds uei->parent_uei->cik->ticker"
+  ladder_fit: "data_landed L2: 'usaspending_recompete: N PoP-ends within 180d (day)'; per-row L3 when annualized ratio >= 5% or an IDIQ single-award ceiling >= 20% of cap, tickers=[T]"
+  scores: {lead: 3, uniqueness: 2, materiality: 3, cleanliness: 4, build_cost: 5}
+  composite: 25
+  tier: P1
+  validation: "recompete CAR(-90,+30) around PoP end for incumbents, split by re-won vs lost (spec §9); IDIQ: does remaining-ceiling burn predict next-4Q revenue surprise via EDGAR companyfacts; award-size ratio vs CAR(0,+5) as the coincident baseline every upstream signal must beat"
+  caveats: "time_period default date_type=action_date matches ANY modification in the window (a 1993 DOE award came back for 2025-26) -> use date_type='new_awards_only' for event dating; recipient_search_text is fuzzy (returns JVs and look-alikes); Lockheed has >=3 distinct parent hashes/UEIs across its children (parent instability); 'Award Amount' on an IDV is the IDV's own obligation, not its orders -> use idvs/amounts; GSA MAS/OASIS+ IDVs carry base_and_all_options = 999,999,999,999 placeholders; DoD publishes many actions with a 90-day delay; Total Outlays null/negative on old awards; limit <= 100 per page"
+  verified: "yes 2026-09-11"
+
+- id: grants_gov_search2
+  name: Grants.gov Search2 API (forecasted + posted funding opportunities) and XML extract
+  provider: HHS / Grants.gov
+  endpoint: "POST https://api.grants.gov/v1/api/search2 (JSON body {keyword, rows, oppStatuses:'forecasted|posted|closed|archived', agencies, fundingCategories, cfda}) ; GET https://api.grants.gov/v1/api/fetchOpportunity {opportunityId} ; daily XML: https://www.grants.gov/xml-extract"
+  access: "free"  # anonymous, no key (verified 200 without headers)
+  cadence: "real-time postings; XML extract daily"
+  history: "opportunities back to ~2004 (archived status); forecasts only while live"
+  measures: "id, number, title, agencyCode, openDate, closeDate, oppStatus; fetchOpportunity adds award ceiling/floor, expected number of awards, estimated total program funding, CFDA/ALN, eligibility"
+  mechanisms: [authorization, pipeline]
+  levels: [federal]
+  lead_thesis: "forecasted opportunities carry estimated program funding and expected award dates months before any USAspending assistance row; useful where a listed company is a habitual grantee/sub-recipient (broadband, CHIPS, DOE demos, SBIR-heavy micro caps)"
+  lead_time: "forecast -> award 4-12 months"
+  tickers: []  # chapter 03 maps program (ALN) -> habitual recipients via USAspending assistance history
+  mapping: "program -> incumbent table (USAspending assistance awards by ALN/CFDA -> recipient -> resolve)"
+  materiality_basis: "program-level; per-recipient materiality only after chapter 03's ALN->recipient mapping (e.g. NTIA TBCP 2026 $-size vs a small-cap ISP)"
+  signal_sketch: "new forecasted/posted rows -> dated event per ALN with estimated total funding; attribute to tickers by trailing share of that ALN's assistance awards; +1 * (share * funding / market_cap)"
+  pipeline_fit: "gov_pipeline(level='federal', agency=agencyCode, notice_id=number, stage=oppStatus, title, naics=null, est_value=estimated total funding, est_award_date=closeDate+90d, incumbent_ticker, published_at=openDate, url)"
+  ladder_fit: "data_landed L2: 'grants_gov: N new opportunities (day)'; per-row L3 only when an ALN has a >=30% historical share held by one listed recipient"
+  scores: {lead: 4, uniqueness: 3, materiality: 2, cleanliness: 2, build_cost: 5}
+  composite: 25
+  tier: P1
+  validation: "chapter 03 event study on posting dates for ALNs with a dominant listed recipient; control = same ALN prior cycles with no listed recipient"
+  caveats: "grants mostly go to states/universities/non-profits; company recipients are the minority; estimated funding often absent on forecasts; search2 returns 25 rows default, rows<=~1000"
+  verified: "yes 2026-09-11"
+
+- id: socrata_soda
+  name: Socrata Open Data (SODA 2.x) — city/county/state open-checkbook, contracts, budget datasets
+  provider: Tyler Technologies (Socrata) hosting for hundreds of governments (data.cityofchicago.org, data.ny.gov, data.texas.gov, data.lacity.org, data.sfgov.org, ...)
+  endpoint: "https://<domain>/resource/<4x4-id>.json?$where=...&$order=...&$limit=N&$offset=M ; catalog: https://<domain>/api/views/metadata/v1 ; cross-domain discovery: https://api.us.socrata.com/api/catalog/v1?q=contracts ; verified example: https://data.cityofchicago.org/resource/rsxa-ify5.json (Chicago contracts: vendor_name, award_amount, department, procurement_type, start/end dates, contract_pdf)"
+  access: "free"  # unkeyed works (throttled shared pool); free app token per domain (X-App-Token header) lifts throttling
+  cadence: "dataset-specific; contracts/checkbook datasets usually daily-weekly"
+  history: "dataset-specific; Chicago contracts back to 1990s, NY state contracts (Open Book) ~2008+"
+  measures: "vendor_name, award/contract amount, department, dates, procurement type; checkbook datasets: vendor, payment date, amount, fund/program"
+  mechanisms: [award, outlay, pipeline]
+  levels: [state, municipal]
+  lead_thesis: "one client + one SoQL grammar covers most large-city and many state vendor-level contract and payment datasets; vendor-level payments are the state/local outlay confirmation (mechanism 4) and contract registers are the state/local award feed"
+  lead_time: "awards: 0-14 d (registers lag approval); payments: trailing"
+  tickers: []  # per-dataset mapping in chapters 04/05/06 (vendor_name -> resolve; parent step via EX-21 names)
+  mapping: "vendor_name -> resolve; state/local vendor names are DBA/subsidiary-heavy -> EX-21 subsidiary names (edgar_ex21_subsidiaries) as alias table"
+  materiality_basis: "dataset-level; e.g. a $30M city IT contract vs a $500M-cap vendor = 6%"
+  signal_sketch: "new rows since last cursor (`$where=:updated_at > '<ts>'` or dataset date column) -> per-vendor sum -> resolve -> +1 * amount/market_cap dated by approval/payment date"
+  pipeline_fit: "contracts -> gov_pipeline(stage='award', level='municipal'|'state'); payments -> gov_outlays(level, jurisdiction=domain, agency=department, vendor_name, ticker, period=month, amount, source='socrata:<domain>/<4x4>')"
+  ladder_fit: "data_landed L2 per dataset load; none per-row (amounts rarely material alone)"
+  scores: {lead: 3, uniqueness: 4, materiality: 2, cleanliness: 3, build_cost: 4}
+  composite: 25
+  tier: P1
+  validation: "chapter 05/06: vendor-level payment acceleration (3-mo sum YoY) vs the vendor's next revenue surprise for names with >=20% municipal revenue"
+  caveats: "each domain/dataset has its own schema (column names differ); large cities (NYC Checkbook, LA Open Budget) are NOT all Socrata; unkeyed throttling is undocumented and shared; datasets get deprecated/renamed (4x4 ids change)"
+  verified: "yes 2026-09-11"
+
+- id: fiscal_calendars
+  name: Fiscal calendars — federal FY + appropriations cycle, state FY starts, municipal cycles, Medicaid MCO procurement cycle (reference table, not an endpoint)
+  provider: 31 U.S.C. 1102/1105 (federal); NASBO 'Budget Processes in the States' (state FY table); city charters; state Medicaid agencies
+  endpoint: "https://www.nasbo.org/reports-data/budget-processes-in-the-states (state FY + biennial table) ; federal calendar is statutory (no endpoint); repo-side: a static YAML seed proposed in 00-cross-cutting.md §4"
+  access: "free"
+  cadence: "annual (state table changes rarely); appropriations dates vary each year"
+  history: "n/a"
+  measures: "FY start month per jurisdiction; budget-release / enactment windows; CR deadlines; MCO contract terms"
+  mechanisms: [authorization, pipeline, recompete_risk]
+  levels: [federal, state, municipal]
+  lead_thesis: "every upstream document in chapters 01-05 has a KNOWN publication window; the calendar converts 'a budget was published' into 'when to look and how far ahead of cash it is'; it also defines the federal September obligation spike that distorts award-dated event studies"
+  lead_time: "federal: request (Feb) -> enacted (Oct-Mar) -> obligation (peaks Jul-Sep) = 6-18 months; states: governor's budget (Jan-Feb) -> enacted (Jun) -> FY Jul 1 = 5-6 months; MCO: RFP -> award 4-9 months -> go-live 9-18 months"
+  tickers: []
+  mapping: "n/a (calendar overlay)"
+  materiality_basis: "n/a"
+  signal_sketch: "no signal of its own; provides expected_publication_date and expected_cash_date for every gov_budget_lines / gov_pipeline row so lead_time is computed, not guessed"
+  pipeline_fit: "static seed table fiscal_calendar(level, jurisdiction, fy_start_mm_dd, budget_release_window, enactment_window, notes) consulted by loaders; not a fact table"
+  ladder_fit: "none"
+  scores: {lead: 5, uniqueness: 2, materiality: 2, cleanliness: 2, build_cost: 4}
+  composite: 24
+  tier: P1
+  validation: "sanity: distribution of USAspending date_signed by federal-FY month (expect Q4 spike); state contract-register approval dates by state-FY month"
+  caveats: "the 46/NY/TX/AL-MI split is stable but ~20 states budget biennially and legislatures slip; federal appropriations have not been enacted on time since FY1997 (CRs are the norm); MCO cycle dates are per state and belong to chapter 04"
+  verified: "no: reference table, not an endpoint (NASBO page HTTP 200 on 2026-09-11)"
+
+- id: sam_opportunities_api
+  name: SAM.gov Contract Opportunities API v2 (Get Opportunities Public API)
+  provider: GSA / SAM.gov
+  endpoint: "GET https://api.sam.gov/opportunities/v2/search?api_key=<KEY>&postedFrom=MM/dd/yyyy&postedTo=MM/dd/yyyy&ptype=r|p|o|k|a&ncode=<NAICS>&limit=<=1000&offset=N ; docs https://open.gsa.gov/api/get-opportunities-public-api/"
+  access: "free-key:SAM.gov personal API key (issued on the SAM.gov Account Details page after login; the docs describe non-federal personal keys as rate-limited to ~10 requests/day, system accounts higher)"
+  cadence: "real-time; postedFrom/postedTo window max 1 year"
+  history: "2019+ (SAM.gov cut-over); older FBO data only in the bulk 'historical' folder"
+  measures: "same notice fields as the CSV extract plus uiLink, organization hierarchy (department/subtier/office codes), award{date, number, amount, awardee{name, ueiSAM, location}}, resourceLinks (attachments), pointOfContact"
+  mechanisms: [pipeline, award, recompete_risk]
+  levels: [federal]
+  lead_thesis: "identical to sam_opportunities_bulk but keyed, paged and filterable (by NAICS, PSC, ptype, date) and with awardee ueiSAM on award notices (a clean join to USAspending)"
+  lead_time: "same as sam_opportunities_bulk"
+  tickers: []
+  mapping: "award.awardee.ueiSAM -> usaspending_api parent chain -> resolve"
+  materiality_basis: "same as sam_opportunities_bulk"
+  signal_sketch: "same as sam_opportunities_bulk; API is the incremental path (postedFrom=yesterday) once a key exists"
+  pipeline_fit: "gov_pipeline (identical row shape to sam_opportunities_bulk; source='sam_api')"
+  ladder_fit: "same as sam_opportunities_bulk; plus an L4 tool `sam_opportunities(query, naics, ptype, days)` for the ladder (chapter 02 to specify)"
+  scores: {lead: 4, uniqueness: 3, materiality: 3, cleanliness: 2, build_cost: 2}
+  composite: 24
+  tier: P1
+  validation: "as sam_opportunities_bulk"
+  caveats: "DEMO_KEY, no key, and X-Api-Key header all return an EMPTY HTTP 404 from the istio gateway (verified 2026-09-11) — the spec's assumption that a generic api.data.gov key covers SAM.gov could NOT be confirmed; keys are minted inside a SAM.gov account, which this catalog does not create; daily quota on personal keys makes the CSV extract the practical bulk path and the API the incremental path"
+  verified: "no: api.sam.gov returns empty HTTP 404 for DEMO_KEY, for no key, and for an X-Api-Key header (2026-09-11); needs a SAM.gov-issued personal key"
+
+- id: cms_data_api
+  name: CMS Data API v1 (data.cms.gov) — Medicaid Managed Care, Medicare provider payment, MA enrollment datasets
+  provider: Centers for Medicare & Medicaid Services
+  endpoint: "GET https://data.cms.gov/data-api/v1/dataset/<uuid>/data?size=N&offset=M&filter[<col>]=<val> ; catalog: https://data.cms.gov/data.json (159 datasets, each with an API distribution) ; verified: dataset a93f5362-2fe6-4b4d-8260-118be0d618e0 (Medicaid Managed Care: State, County, MCO Name, Service Category, Number of Providers, Calendar Year, Plan Category)"
+  access: "free"  # no key
+  cadence: "annual for most utilization datasets; monthly for MA/Part D enrollment; quarterly for some"
+  history: "2013+ (physician/supplier), 2018+ (Medicaid MC), varies"
+  measures: "provider- or MCO-level counts and payments (Medicare allowed/paid amounts by NPI; MCO names by state/county; MA plan enrollment by contract)"
+  mechanisms: [outlay]
+  levels: [federal, state]
+  lead_thesis: "confirmation channel for chapter 06 (did Medicare/Medicaid cash to DVA, hospice, MCOs move) and the MCO-name-by-state table that chapter 04 needs to know which listed plan is the incumbent in a re-procuring state"
+  lead_time: "trailing (annual data lag 12-18 months); MCO incumbency table is current"
+  tickers: [CNC, MOH, ELV, UNH, CVS, HUM, DVA]
+  mapping: "MCO Name -> named-in-document alias table (e.g. 'Mercy Care' -> Aetna/CVS; 'United Healthcare' -> UNH; 'Molina' -> MOH); NPI -> parent via NPPES + resolve"
+  materiality_basis: "state-contract level, e.g. a single-state MCO contract $2-10B/yr vs MOH $10.1B cap -> 20-100% of cap per contract-year"
+  signal_sketch: "chapter 04: incumbent plan count by state; chapter 06: YoY change in Medicare paid amounts per parent -> +1 * z-score"
+  pipeline_fit: "gov_outlays(level='federal', agency='CMS', vendor_name=provider/MCO, ticker, period=CY, amount, source='cms:<uuid>')"
+  ladder_fit: "none (trailing)"
+  scores: {lead: 2, uniqueness: 3, materiality: 3, cleanliness: 3, build_cost: 5}
+  composite: 24
+  tier: P1
+  validation: "chapter 06: paid-amount YoY vs next-4Q revenue surprise for DVA/hospice/MCO names"
+  caveats: "annual lag kills lead; small cells suppressed ('*'); dataset uuids change on re-release (resolve via data.json each run); no documented rate limit"
+  verified: "yes 2026-09-11"
+
+- id: msrb_emma
+  name: MSRB EMMA (Electronic Municipal Market Access) — new-issue calendar, official statements, continuing disclosures
+  provider: Municipal Securities Rulemaking Board
+  endpoint: "https://emma.msrb.org/ (site) ; new-issue calendar https://emma.msrb.org/ToolsAndResources/NewIssueCalendar ; official statements per CUSIP-6 issuer pages; no public API (MSRB sells EMMA data subscriptions); RSS path /RSS/NewIssueRSS returned 404"
+  access: "free"  # browsing only; JS-rendered pages; bulk data is a paid MSRB subscription
+  cadence: "continuous (issues post as priced; OS typically within days of sale)"
+  history: "2009+ (EMMA launch) for OS; new-issue calendar forward ~30-60 d"
+  measures: "issuer, par amount, sale date, purpose (use of proceeds), underwriter; OS text names projects and sometimes contractors"
+  mechanisms: [authorization, pipeline]
+  levels: [municipal]
+  lead_thesis: "a priced bond issue is FUNDED capital spend: use-of-proceeds names the project class (water, transit, school HVAC) 6-24 months before contracts let; OS text occasionally names the design-builder"
+  lead_time: "6-24 months to contractor cash"
+  tickers: []  # chapter 05 maps use-of-proceeds -> sector pure-plays (XYL, AWK, WAB, JCI, GVA, STRL ...)
+  mapping: "sector -> pure-plays; named in document (OS) when a contractor is cited"
+  materiality_basis: "issue-level, e.g. a $500M water-system issue vs MWA $0.5B cap -> only material when the contractor is named"
+  signal_sketch: "chapter 05: weekly new-issue par by use-of-proceeds class -> sector overlay; named-contractor rows -> +1 * par share/market_cap"
+  pipeline_fit: "gov_budget_lines(level='municipal', jurisdiction=issuer, fiscal_year, agency=issuer, program=use_of_proceeds, line_id=CUSIP-6+sale date, amount=par, doc_url=OS)"
+  ladder_fit: "data_landed L2 per calendar scrape; L3 when an OS names a listed contractor"
+  scores: {lead: 4, uniqueness: 4, materiality: 2, cleanliness: 3, build_cost: 1}
+  composite: 24
+  tier: P1
+  validation: "chapter 05: sector-basket CAR after weekly par surges by class; named-contractor event study"
+  caveats: "no API; pages are JS-rendered (server HTML has an empty <title>); MSRB terms restrict systematic scraping — treat as a manual/L4 research source unless the paid subscription is bought; Ballotpedia/referendum results (chapter 05) are the free upstream"
+  verified: "no: no public API; emma.msrb.org HTTP 200 but JS-rendered, RSS 404, data-subscription page 404 (2026-09-11)"
+
+- id: usaspending_bulk
+  name: USAspending bulk downloads — monthly award archives, custom award download, full database dump
+  provider: U.S. Department of the Treasury (Bureau of the Fiscal Service)
+  endpoint: "POST https://api.usaspending.gov/api/v2/bulk_download/list_monthly_files/ {agency:'all', fiscal_year:2026, type:'contracts'|'assistance'} -> https://files.usaspending.gov/award_data_archive/FY2026_All_Contracts_Full_20260806.zip and FY(All)_All_Contracts_Delta_20260806.zip ; POST /api/v2/bulk_download/awards/ (custom filters -> zip) ; https://www.usaspending.gov/download_center/database_download (PostgreSQL dump, ~monthly)"
+  access: "free"
+  cadence: "monthly archives (Full per FY + Delta across FYs, dated in the file name, e.g. 20260806); DB dump ~monthly"
+  history: "FY2008-present per-FY Full files"
+  measures: "every FPDS transaction column (~280 cols: award_id_piid, parent_award_id_piid, recipient_uei, recipient_parent_uei, recipient_parent_name, federal_action_obligation, base_and_all_options_value, period_of_performance_current_end_date, potential_end_date, naics_code, product_or_service_code, awarding_sub_agency_name, type_of_idc, multiple_or_single_award_idv ...)"
+  mechanisms: [award, recompete_risk]
+  levels: [federal]
+  lead_thesis: "the offline way to build the incumbent table and the recompete calendar in one pass (the API needs one call per award for ceilings/parents; the Full file has them as columns, including recipient_parent_uei and multiple_or_single_award_idv)"
+  lead_time: "same as usaspending_api"
+  tickers: []
+  mapping: "recipient_parent_uei / recipient_parent_name -> resolve (parent name is a column here)"
+  materiality_basis: "same as usaspending_api"
+  signal_sketch: "one monthly Full-file pass -> vendor_map + incumbent table + PoP-end calendar; Delta file for the intra-month top-up"
+  pipeline_fit: "same tables as usaspending_api; loader pattern = monthly full rebuild (like prices_full) + Delta top-up"
+  ladder_fit: "none (batch)"
+  scores: {lead: 2, uniqueness: 2, materiality: 3, cleanliness: 4, build_cost: 4}
+  composite: 22
+  tier: P1
+  validation: "as usaspending_api"
+  caveats: "FY Full contract files are multi-GB zips of CSV (hours to parse on the mini); Delta file is 'All FY' and can be large; column names differ from the API's field labels (snake_case here); DoD 90-day delay applies here too; database_download page HTTP 200 but the files.usaspending.gov/database_download/ index itself 404s (dump links are on the page)"
+  verified: "yes 2026-09-11"
+
+- id: fhwa_notices
+  name: FHWA apportionment / redistribution notices (N 4510.xxx) — formula funds to state DOTs
+  provider: Federal Highway Administration (USDOT)
+  endpoint: "https://www.fhwa.dot.gov/legsregs/directives/notices/index.cfm (index) ; per-notice HTML with per-state dollar tables, e.g. https://www.fhwa.dot.gov/legsregs/directives/notices/n4510901.cfm ('Redistribution of Certain Authorized Funds for Fiscal Year 2025') ; apportionment tables also in the annual 'Apportionment of Federal-aid Highway Program Funds' notice each October"
+  access: "free"  # HTML; curl UA blocked -> send a browser User-Agent (verified: default curl UA 404s, Mozilla UA 200)
+  cadence: "annual apportionment (Oct, at FY start) + August redistribution notice + ad-hoc supplemental notices"
+  history: "notices back to 1990s on the index"
+  measures: "per-state apportionment by program (NHPP, STBG, HSIP, CMAQ, NHFP, bridge) in dollars; obligation limitation; redistribution amounts"
+  mechanisms: [authorization]
+  levels: [federal, state]
+  lead_thesis: "formula dollars to a state DOT precede that DOT's letting schedule by 3-12 months; August redistribution rewards states that obligate fast (a per-state acceleration signal for regional contractors/aggregates)"
+  lead_time: "3-12 months to lettings; 12-24 months to contractor revenue"
+  tickers: []  # chapter 05 maps state -> regional pure-plays (GVA, STRL, PRIM, ROAD, VMC, MLM, KNF)
+  mapping: "sector -> pure-plays (by state footprint from 10-K segment/geography)"
+  materiality_basis: "state-level (e.g. TX apportionment ~$5B/yr) vs a $1-5B-cap regional contractor with 30% TX exposure -> indirect; materiality scored low here"
+  signal_sketch: "YoY change in per-state apportionment + redistribution share -> state-weighted sum per contractor by footprint -> +1 * z-score"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction=state, fiscal_year, agency='FHWA', program, line_id=notice number, amount, prior_amount, doc_url, published_at)"
+  ladder_fit: "none"
+  scores: {lead: 4, uniqueness: 4, materiality: 1, cleanliness: 1, build_cost: 3}
+  composite: 22
+  tier: P1
+  validation: "chapter 05: contractor CAR around the October apportionment notice by footprint-weighted YoY change"
+  caveats: "HTML tables per notice differ slightly year to year; program names change with each surface-transportation act; a browser User-Agent is required; formula dollars are highly predictable (low surprise) except redistributions and rescissions"
+  verified: "yes 2026-09-11"
+
+- id: edgar_ex21_subsidiaries
+  name: SEC EDGAR Exhibit 21 (subsidiaries of the registrant) via submissions API + filing index
+  provider: U.S. Securities and Exchange Commission
+  endpoint: "GET https://data.sec.gov/submissions/CIK<10-digit>.json (filings.recent: form, accessionNumber, filingDate) -> GET https://www.sec.gov/Archives/edgar/data/<cik>/<accession-no-dashes>/index.json -> the item named ex21*.htm / *ex-21* (verified: LMT 10-K 0001628280-26-004195, file ex21q42025.htm, 14 subsidiaries)"
+  access: "free"  # requires a descriptive User-Agent with contact (SEC fair-access policy, 10 req/s)
+  cadence: "annual (with each 10-K)"
+  history: "EX-21 in every 10-K since 1990s"
+  measures: "subsidiary legal name + jurisdiction of formation"
+  mechanisms: []
+  levels: [federal, state, municipal]
+  lead_thesis: "no lead; an ALIAS TABLE: subsidiary legal names (e.g. 'Sikorsky Aircraft Corporation' -> LMT) so state/municipal vendor names that are subsidiaries resolve to the parent ticker (the repo resolver alone fails on them)"
+  lead_time: "n/a"
+  tickers: []
+  mapping: "subsidiary name -> parent CIK -> ticker (company_tickers.json)"
+  materiality_basis: "n/a"
+  signal_sketch: "none; populates vendor_map(alias, ticker, method='ex21')"
+  pipeline_fit: "NEW vendor_map rows (alias_norm, cik, ticker, method='ex21', source_url)"
+  ladder_fit: "none"
+  scores: {lead: 1, uniqueness: 3, materiality: 1, cleanliness: 4, build_cost: 3}
+  composite: 17
+  tier: P2
+  validation: "coverage test: share of top-500 USAspending recipients (by obligation) whose name resolves after adding EX-21 aliases vs resolver alone"
+  caveats: "Reg S-K Item 601(b)(21) requires only SIGNIFICANT subsidiaries: LMT lists 14 in EX-21 but has 33 USAspending child recipients ('Lockheed Martin Sippican', 'Lockheed Martin Logistic Services' are absent) -> for federal vendors USAspending's parent linkage is more complete; EX-21 is HTML/XBRL-free free text (table or paragraph); some filers attach EX-21 as .txt or .pdf"
+  verified: "yes 2026-09-11"
+
+- id: sam_entity_api
+  name: "SAM.gov Entity Management API v3 (entity registrations: UEI, CAGE, legal name, DBA, parent/immediate-owner, NAICS, business types)"
+  provider: GSA / SAM.gov
+  endpoint: "GET https://api.sam.gov/entity-information/v3/entities?api_key=<KEY>&legalBusinessName=...|ueiSAM=...|cageCode=...&registrationStatus=A ; docs https://open.gsa.gov/api/entity-api/ ; public monthly extract listing https://sam.gov/api/prod/fileextractservices/v1/api/listfiles?domain=Entity%20Information/Public&privacy=Public (returned 0 files anonymously)"
+  access: "free-key:SAM.gov personal API key (SAM.gov account required); entity extracts need a SAM.gov login with Data Access role"
+  cadence: "entity registrations update continuously; monthly public extract"
+  history: "current registrations (+ expired); no time series"
+  measures: "ueiSAM, cageCode, legalBusinessName, dbaName, entityStructure, immediate/highest-owner UEI + name (coreData.entityHierarchyInformation), primaryNaics + naicsList, pscList, businessTypes, physicalAddress"
+  mechanisms: []
+  levels: [federal]
+  lead_thesis: "no lead; the authoritative UEI -> highest-owner (ultimate parent) link for federal vendors, cleaner than USAspending's parent hashes; also the pool of registrants by NAICS = who CAN bid"
+  lead_time: "n/a"
+  tickers: []
+  mapping: "ueiSAM -> highest-owner legal name -> resolve"
+  materiality_basis: "n/a"
+  signal_sketch: "none; populates vendor_map(uei, parent_uei, parent_name)"
+  pipeline_fit: "NEW vendor_map"
+  ladder_fit: "none"
+  scores: {lead: 1, uniqueness: 3, materiality: 1, cleanliness: 5, build_cost: 2}
+  composite: 17
+  tier: P2
+  validation: "coverage: share of USAspending recipient UEIs whose highest-owner resolves to a ticker"
+  caveats: "same empty-404 behaviour as the opportunities API for every key variant tried; sensitive fields (TIN, financial) need federal roles; USAspending's recipient/children endpoint is the free substitute that works today"
+  verified: "no: api.sam.gov empty HTTP 404 with DEMO_KEY / no key / X-Api-Key (2026-09-11); needs a SAM.gov-issued key"
+
+- id: sec_company_tickers_resolver
+  name: SEC company_tickers.json + repo TickerResolver (src/data/resolve.py) — the vendor-name -> ticker step
+  provider: U.S. Securities and Exchange Commission (file); repo (resolver)
+  endpoint: "https://www.sec.gov/files/company_tickers.json (10,407 rows on 2026-09-11: {cik_str, ticker, title}) ; repo: src/data/resolve.py TickerResolver(cache_dir='data/cache', threshold=88).resolve(name) ; cache data/cache/sec_tickers_<UTC-date>.parquet (one download per day)"
+  access: "free"  # descriptive User-Agent with contact required (DEFAULT_USER_AGENT in resolve.py)
+  cadence: "SEC file updated daily; resolver re-downloads once per UTC day"
+  history: "current listings only (delisted names drop out -> historical vendor names need a frozen snapshot per year for backtests)"
+  measures: "name <-> ticker <-> CIK for every SEC registrant with a listed class"
+  mechanisms: []
+  levels: [federal, state, municipal]
+  lead_thesis: "no lead; the last hop of every mapping chain in this catalog"
+  lead_time: "n/a"
+  tickers: []
+  mapping: "normalize_name() strips inc/corp/llc/holdings/group/international/technologies/... then exact match on the normalized title, else rapidfuzz token_sort_ratio >= 88; returns None below threshold (never mis-tags)"
+  materiality_basis: "n/a"
+  signal_sketch: "none"
+  pipeline_fit: "vendor_map(alias_norm, cik, ticker, method='resolve_exact'|'resolve_fuzzy', confidence=score)"
+  ladder_fit: "none"
+  scores: {lead: 1, uniqueness: 1, materiality: 1, cleanliness: 5, build_cost: 5}
+  composite: 16
+  tier: P2
+  validation: "measured 2026-09-11 on real USAspending recipient names: LOCKHEED MARTIN CORPORATION->LMT, MAXIMUS, INC.->MMS, BOWMAN CONSULTING GROUP LTD->BWMN, TELOS CORPORATION->TLS, UNISYS CORPORATION->UIS (exact); SIKORSKY AIRCRAFT CORPORATION, MAXIMUS FEDERAL SERVICES INC (best 68), MAXIMUS EDUCATION LLC, DLH SOLUTIONS INC (best PDFS at 85 = near false positive), PARSONS GOVERNMENT SERVICES INC (67), WIDEPOINT INTEGRATED SOLUTIONS CORP (66), GSIA-PARSONS JV LLC -> None"
+  caveats: "operating-subsidiary names do not resolve (by design: threshold 88); 'services', 'government', 'federal', 'solutions', 'systems' are NOT in _SUFFIXES so they stay in the key; lowering the threshold creates false positives (DLH SOLUTIONS -> PDFS at 85); no CIK is returned by resolve() today although the file has cik_str (needed to join EDGAR companyfacts for revenue); first ticker wins on duplicate titles (share classes)"
+  verified: "yes 2026-09-11"
+
+- id: kb_securities_market_cap
+  name: KB securities.market_cap (data/reference.sqlite) — the materiality denominator
+  provider: repo (src/dataset securities loader from Robinhood fundamentals)
+  endpoint: "sqlite: SELECT ticker, name, cik, market_cap, rh_tradable, updated_at FROM securities ; read-only CLI `chk` (src/inspect)"
+  access: "free"  # local
+  cadence: "refreshed by the securities loader (updated_at = 2026-06-19 for LMT/MMS/TLS/UIS/PSN on 2026-09-11 -> ~12 weeks stale)"
+  history: "point-in-time only (no market-cap history) -> backtests must rebuild cap from security_prices x shares (EDGAR companyfacts dei:EntityCommonStockSharesOutstanding)"
+  measures: "10,400 rows; market_cap populated on 6,418 (3,982 NULL); buckets of populated: sub-$1B 3,616 / $1-2B 573 / $2-10B 1,208 / $10B+ 1,021; cik present for the join to company_tickers.json"
+  mechanisms: []
+  levels: [federal, state, municipal]
+  lead_thesis: "no lead; converts every dollar figure in chapters 01-06 into the rubric's materiality axis"
+  lead_time: "n/a"
+  tickers: []
+  mapping: "ticker -> market_cap (NULL -> materiality unknown -> score 1 and flag, never assume 0)"
+  materiality_basis: "ratio = expected_cash / market_cap (formula in 00-cross-cutting.md §3)"
+  signal_sketch: "none"
+  pipeline_fit: "denominator for gov_pipeline.est_value and gov_budget_lines.amount -> materiality column computed at merge"
+  ladder_fit: "none"
+  scores: {lead: 1, uniqueness: 1, materiality: 1, cleanliness: 5, build_cost: 5}
+  composite: 16
+  tier: P2
+  validation: "n/a"
+  caveats: "38% of the universe has no market cap (mostly ETFs/ADRs/OTC — check before scoring a small cap); stale by weeks; no revenue column (use EDGAR companyfacts Revenues for a revenue-based materiality where cap is misleading, e.g. high-multiple names)"
+  verified: "yes 2026-09-11"

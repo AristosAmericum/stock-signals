@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# mini — one-command ops for the stockMarket deploy on the Mac mini, run from
+# the laptop. Each subcommand is a thin ssh wrapper over the `mini` ssh alias
+# (~/.ssh/config -> homeserver over Tailscale). Only `live`/`dryrun`
+# touch the mini's secrets file, and only its DRY_RUN line (never printed).
+#
+#   scripts/mini status         jobs · mode · RH token · /api/health · arm state
+#   scripts/mini live           DRY_RUN=false -> restart web -> verify armed
+#   scripts/mini dryrun         DRY_RUN=true  -> restart web -> verify
+#   scripts/mini restart        kickstart the web job, wait for /api/health
+#   scripts/mini prices         prices build + merge (fresh closes into the KB)
+#   scripts/mini plan [date]    conductor timeline for today (or YYYY-MM-DD): T + slots
+#   scripts/mini logs <job> [-f] tail conductor|web|rhrefresh|agent|autopull
+#   scripts/mini deploy         git push origin <current branch> + deploy log
+#   scripts/mini db-pull        copy the mini's audit db -> data/agent.mini.sqlite
+#
+# Env overrides: MINI_SSH_HOST (ssh alias), MINI_DASH_URL (dashboard base URL).
+set -euo pipefail
+
+HOST="${MINI_SSH_HOST:-mini}"
+DASH="${MINI_DASH_URL:-http://homeserver.example.ts.net:8000}"
+REPO='~/Developer/stockMarket'
+ENV_FILE='~/.config/stockmarket/env'
+WEB_LABEL='com.graham.stockmarket.web'
+
+m() { ssh -o ConnectTimeout=10 "$HOST" "$@"; }
+
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+
+health() {  # dashboard health + arm state, or a clear failure
+  local h a
+  h="$(curl -s -m 5 "$DASH/api/health")" || { echo "dashboard unreachable: $DASH"; return 1; }
+  a="$(curl -s -m 5 "$DASH/api/arm-live")" || a="?"
+  echo "health:   $h"
+  echo "arm-live: $a"
+}
+
+cmd_status() {
+  m "cd $REPO \
+    && echo '== launchd  (pid  last-exit  label)' && (launchctl list | grep com.graham.stockmarket || true) \
+    && echo '== mode' && grep '^DRY_RUN=' $ENV_FILE \
+    && echo '== RH token' && .venv/bin/python -m src.execution.rh_token --status"
+  echo "== dashboard"
+  health || true
+}
+
+cmd_restart() {
+  m "launchctl kickstart -k gui/\$(id -u)/$WEB_LABEL"
+  # Another job on the mini listens on *:8000, so during the restart gap the
+  # tailnet address answers 404 from the wrong app — wait for OUR health body.
+  local i
+  for i in $(seq 1 20); do
+    if curl -s -m 3 "$DASH/api/health" 2>/dev/null | grep -q '"ok":true'; then health; return 0; fi
+    sleep 1
+  done
+  echo "web did not answer within 20s — try: scripts/mini logs web" >&2
+  return 1
+}
+
+set_mode() {  # $1 = true | false
+  m "sed -i '' 's/^DRY_RUN=.*/DRY_RUN=$1/' $ENV_FILE && grep '^DRY_RUN=' $ENV_FILE"
+  cmd_restart
+}
+
+cmd_prices() {
+  m "cd $REPO && .venv/bin/python -m src.dataset.build --source prices --merge 2>&1 \
+     | grep -v 'batch failed\|HTTP Request' | tail -8"
+}
+
+cmd_plan() {
+  local day="${1:-}"
+  m "cd $REPO && .venv/bin/python -m src.conductor.daemon --plan ${day:+--date $day}"
+}
+
+cmd_logs() {
+  local job="${1:-}" follow=""
+  case "$job" in conductor|agent|web|autopull|rhrefresh) ;; *) usage ;; esac
+  [ "${2:-}" = "-f" ] && follow="-f"
+  m "cd $REPO/logs && tail -n 40 $follow $job.out.log $job.err.log"
+}
+
+cmd_deploy() {
+  local branch target
+  branch="$(git rev-parse --abbrev-ref HEAD)"
+  target="$(m "git --git-dir=\$HOME/repos/stockMarket.git config deploy.branch" 2>/dev/null || echo main)"
+  if [ "$branch" != "$target" ]; then
+    echo "on '$branch' but the mini deploys '$target' — push would be stored, not deployed" >&2
+    exit 1
+  fi
+  git push origin "$branch"
+  m "tail -n 25 \$HOME/repos/logs/stockMarket-deploy.log"
+}
+
+cmd_db_pull() {
+  # Read-only copy of the live audit db for laptop-side dashboard work. .backup
+  # is the only safe way to copy a SQLite file the conductor is writing to.
+  local dest
+  dest="$(cd "$(dirname "$0")/.." && pwd)/data/agent.mini.sqlite"
+  m "sqlite3 $REPO/data/agent.sqlite \".backup /tmp/agent.bak.sqlite\""
+  scp -q "$HOST:/tmp/agent.bak.sqlite" "$dest"
+  ls -lh "$dest"
+  echo "run the API against it:  AGENT_DB_PATH=data/agent.mini.sqlite .venv/bin/python -m uvicorn src.api.app:app"
+}
+
+case "${1:-}" in
+  status)  cmd_status ;;
+  live)    set_mode false ;;
+  dryrun)  set_mode true ;;
+  restart) cmd_restart ;;
+  prices)  cmd_prices ;;
+  plan)    shift; cmd_plan "$@" ;;
+  logs)    shift; cmd_logs "$@" ;;
+  deploy)  cmd_deploy ;;
+  db-pull) cmd_db_pull ;;
+  *)       usage ;;
+esac

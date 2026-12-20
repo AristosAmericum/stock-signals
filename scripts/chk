@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Short launcher for the read-only data-inspection CLI: `chk <cmd>`.
+# Equivalent to `python -m src.inspect` but runnable from anywhere and using the
+# repo's venv when present. Install a permanent alias with: chk alias --install
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="$DIR/.venv/bin/python"
+[ -x "$PY" ] || PY="$(command -v python3)"
+cd "$DIR"
+exec "$PY" -m src.inspect "$@"

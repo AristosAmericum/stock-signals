@@ -1,0 +1,50 @@
+/* ============ ACCOUNT VIEW ============
+   Only what theme.css does not already carry: the KPI strip, guardrail row,
+   ledger table and kind dots live there and are reused verbatim. P&L uses
+   green/red (money), NOT the hot/cold pair (which means buy/sell everywhere
+   else in this console). */
+
+.account-view .gain { color: var(--green); }
+.account-view .loss { color: var(--red); }
+
+/* A stale statement must announce itself before its numbers are read. */
+.kpi-stale {
+  color: var(--amber); font-size: 11px; letter-spacing: .3px;
+  padding: 6px 2px 8px;
+}
+
+/* ---- positions lifecycle ---- */
+.pos-tbl td, .pos-tbl th { padding: 8px 10px; white-space: nowrap; }
+.pos-tbl td.mono { font-size: 12.5px; }
+/* Within 2 % of firing a rule: the number the operator should look at first. */
+.pos-tbl .near { color: var(--amber); font-weight: 700; }
+.pos-foot { padding: 8px 14px 12px; font-size: 11px; line-height: 1.5; }
+
+/* ---- activity feed ---- */
+.account-view .ledger td { padding: 7px 10px; }
+.feed-when { width: 54px; white-space: nowrap; }
+.feed-tk { width: 78px; }
+.feed-src { width: 84px; text-align: right; font-size: 11px; }
+.feed-child td { background: rgba(255,255,255,0.015); }
+.feed-child .why { padding-left: 4px; }
+
+/* ---- up next ---- */
+.upnext { gap: 0; padding: 6px 16px 12px; }
+.upnext-row {
+  display: flex; align-items: baseline; gap: 12px;
+  padding: 6px 0; border-bottom: 1px solid var(--hairline);
+  font-size: 12.5px;
+}
+.upnext-row:last-of-type { border-bottom: none; }
+.upnext-at { width: 62px; color: var(--white); font-weight: 700; }
+.upnext-job { color: var(--cold); }
+.upnext-args { flex: 1; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.upnext-in { font-size: 11px; white-space: nowrap; }
+.upnext-row.next-day { opacity: .65; }
+.upnext-kill {
+  color: var(--red); font-size: 12px; padding: 6px 0 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.upnext-last { font-size: 11px; padding-top: 10px; }
+.upnext-last .gain { color: var(--green); }
+.upnext-last .loss { color: var(--red); }

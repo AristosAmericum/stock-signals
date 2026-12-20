@@ -1,0 +1,162 @@
+/* ============ DISSECT VIEW ============
+   Everything specific to the decision-dissection tool. The shared shells
+   (.card, .ledger, .drawer*, .verdict, .kind dots, .stat-tile) live in
+   theme.css; these classes are namespaced `dsc-` so they can never collide
+   with another view's additions there. */
+
+.dsc-view { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+.dsc-view .drawer-split { margin-top: 0; }
+
+/* ---- attribution header ---- */
+.dsc-tile { gap: 4px; }
+.dsc-tile-line { font-size: 10.5px; color: var(--muted-2); letter-spacing: .2px; }
+.dsc-twins {
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hairline);
+  font-size: 11px; color: var(--muted-2); display: flex; flex-wrap: wrap; gap: 12px;
+}
+.dsc-twin { color: var(--muted); }
+
+/* ---- filters ---- */
+.dsc-filters { display: flex; flex-direction: column; gap: 10px; }
+.dsc-chiprow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dsc-chiplabel {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase;
+  color: var(--muted-2); width: 52px; flex: none;
+}
+.dsc-chip {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .5px;
+  padding: 5px 10px; border-radius: var(--r);
+  border: 1px solid var(--hairline); background: var(--panel-2); color: var(--muted);
+  cursor: pointer; transition: all .15s;
+}
+.dsc-chip:hover { color: var(--white); border-color: var(--hairline-2); }
+.dsc-chip.on { background: var(--white); color: var(--ink); border-color: var(--white); font-weight: 700; }
+/* A kind chip carries the same dot as its ledger rows: one colour per kind. */
+.dsc-chip[class*="kind-"]::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  margin-right: 6px; background: var(--muted-2);
+}
+.dsc-chip.kind-buy::before    { background: var(--hot); }
+.dsc-chip.kind-sell::before   { background: var(--cold); }
+.dsc-chip.kind-reject::before { background: var(--red); }
+.dsc-chip.kind-error::before  { background: var(--amber); }
+.dsc-chip.kind-hold::before   { background: var(--muted-2); }
+.dsc-chip.kind-skip::before   { background: var(--muted); }
+.dsc-chip.kind-study::before  { background: var(--green); }
+.dsc-chip.kind-cycle::before  { background: var(--red); }
+
+/* ---- ledger pager ---- */
+.dsc-pager {
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 11px;
+}
+
+/* ---- drawer contents ---- */
+.dsc-why {
+  font-family: var(--mono); font-size: 12px; color: var(--white);
+  background: var(--panel-2); border: 1px solid var(--hairline);
+  border-radius: var(--r); padding: 9px 11px; line-height: 1.5;
+}
+.dsc-sec { display: flex; flex-direction: column; gap: 8px; }
+.dsc-sec h4 {
+  margin: 0; display: flex; align-items: baseline; gap: 8px;
+  font-family: var(--mono); font-size: 10px; font-weight: 500;
+  letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted-2);
+  border-bottom: 1px solid var(--hairline); padding-bottom: 6px;
+}
+.dsc-sec-hint { font-size: 10px; color: var(--muted); letter-spacing: .4px; text-transform: none; }
+.dsc-note { font-size: 11px; line-height: 1.5; }
+.dsc-prose { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--white); }
+.dsc-prose.muted { color: var(--muted); }
+
+/* key/value grid: the flat form every evidence panel reduces to */
+.dsc-kv { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.dsc-kv-row { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: baseline; }
+.dsc-kv dt {
+  font-family: var(--mono); font-size: 10px; letter-spacing: .8px; text-transform: uppercase;
+  color: var(--muted-2);
+}
+.dsc-kv dd {
+  margin: 0; font-size: 12px; color: var(--white);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+
+/* subscore bars: each signal's contribution, diverging from a centre line */
+.dsc-subs { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.dsc-sub { display: grid; grid-template-columns: 92px 1fr 52px; gap: 8px; align-items: center; }
+.dsc-sub-k { font-size: 10px; color: var(--muted-2); text-transform: uppercase; letter-spacing: .5px; }
+.dsc-sub-bar { position: relative; height: 10px; background: var(--panel-2); border-radius: 2px; }
+.dsc-sub-bar::before {
+  content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px;
+  width: 1px; background: var(--hairline-2);
+}
+.dsc-sub-fill { position: absolute; top: 2px; height: 6px; border-radius: 2px; }
+.dsc-sub-fill.pos { left: 50%; background: var(--hot); }
+.dsc-sub-fill.neg { right: 50%; background: var(--cold); }
+.dsc-sub-v { font-size: 11px; text-align: right; }
+
+/* consequence chain: the model's causal path, one step per row */
+.dsc-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dsc-chain-link {
+  position: relative; display: grid; gap: 2px 8px; padding: 8px 10px 8px 12px;
+  grid-template-columns: auto 1fr; grid-template-areas: "dir actor" "mech mech" "meta meta";
+  border: 1px solid var(--hairline); border-left: 2px solid var(--hairline-2);
+  border-radius: var(--r); background: var(--panel-2);
+}
+.dsc-chain-dir {
+  grid-area: dir; font-family: var(--mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: .5px; text-transform: uppercase; color: var(--muted);
+}
+.dsc-chain-dir.dir-up { color: var(--hot); }
+.dsc-chain-dir.dir-down { color: var(--cold); }
+.dsc-chain-dir.dir-mixed { color: var(--amber); }
+.dsc-chain-actor { grid-area: actor; font-size: 12px; color: var(--white); font-weight: 700; }
+.dsc-chain-mech { grid-area: mech; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.dsc-chain-meta { grid-area: meta; font-size: 10px; color: var(--muted-2); }
+.dsc-chain-i { position: absolute; top: 6px; right: 8px; font-size: 10px; color: var(--muted-2); }
+
+/* study positions */
+.dsc-pos {
+  border: 1px solid var(--hairline); border-radius: var(--r); background: var(--panel-2);
+  padding: 9px 11px; display: flex; flex-direction: column; gap: 5px;
+}
+.dsc-pos + .dsc-pos { margin-top: 6px; }
+.dsc-pos-hd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.dsc-pos-line { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.dsc-pos-k {
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .6px; text-transform: uppercase;
+  color: var(--muted-2); margin-right: 6px;
+}
+.dsc-notes { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.dsc-pre {
+  margin: 8px 0 0; padding: 10px; max-height: 340px; overflow: auto;
+  background: var(--ink); border: 1px solid var(--hairline); border-radius: var(--r);
+  font-family: var(--mono); font-size: 11px; line-height: 1.55; color: var(--muted);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* account-then holdings chips */
+.dsc-holdings { display: flex; flex-wrap: wrap; gap: 6px; }
+.dsc-holding {
+  font-size: 10.5px; padding: 3px 7px; border-radius: 2px;
+  border: 1px solid var(--hairline); background: var(--panel-2); color: var(--muted);
+}
+.dsc-holding b { color: var(--white); font-weight: 500; }
+
+/* price path */
+.dsc-chart { width: 100%; height: 240px; }
+
+/* verdict + annotations */
+.dsc-verdict-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dsc-note-input { width: 100%; resize: vertical; font-size: 12px; }
+.dsc-verdict-sound { color: var(--green); border-color: rgba(95,184,122,0.45); }
+.dsc-verdict-lucky { color: var(--amber); border-color: rgba(240,180,60,0.45); }
+.dsc-verdict-wrong { color: var(--red); border-color: rgba(217,84,77,0.5); }
+.dsc-annots {
+  list-style: none; margin: 4px 0 0; padding: 0;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.dsc-annots li {
+  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  font-size: 12px; line-height: 1.5; padding-top: 7px; border-top: 1px solid var(--hairline);
+}

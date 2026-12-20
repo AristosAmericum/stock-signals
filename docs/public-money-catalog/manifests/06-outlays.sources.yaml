@@ -1,0 +1,361 @@
+# Chapter 06 — Payments + outlays: the CONFIRMATION layer.
+# Trailing data proving money actually moved; used to validate chapters 01-05 and as an
+# acceleration signal (payments running ahead of / behind plan before the vendor reports).
+# composite = 2*lead + 2*uniqueness + 2*materiality + cleanliness + build_cost (max 40)
+# tier: P0 >=30, P1 20-29, P2 <20.  Unverified sources are capped at P1.
+# LEAD CONVENTION FOR THIS CHAPTER: per spec §5 lead is scored vs the AWARD. Every source
+# here is post-award by construction, so lead is 2 when the cadence lets the series
+# front-run the recipient's next earnings print by >= 1 month, else 1. No source reaches P0.
+# All endpoints fetched 2026-09-11 (curl); "verified: yes" means real rows were seen.
+# Market caps are from data/reference.sqlite securities.market_cap (KB snapshot).
+# Sorted by composite (P1 -> P2).
+
+- id: usaspending_award_outlays_api
+  name: "USAspending award-level outlays (Total Outlays / total_outlay) and per-period File C funding (awards/funding)"
+  provider: "U.S. Treasury / USAspending.gov (DATA Act broker)"
+  endpoint: "POST https://api.usaspending.gov/api/v2/search/spending_by_award/ (fields incl. 'Total Outlays', sortable; filters recipient_search_text, award_type_codes, time_period) ; GET https://api.usaspending.gov/api/v2/awards/{generated_internal_id}/ (total_obligation, total_outlay, period_of_performance, recipient.parent_recipient_name) ; POST https://api.usaspending.gov/api/v2/awards/funding/ {award_id, page, limit<=100, sort:'reporting_fiscal_date'} (per reporting_fiscal_year/month rows: federal_account, transaction_obligated_amount, gross_outlay_amount = FYTD-cumulative) ; GET https://api.usaspending.gov/api/v2/references/submission_periods/ (reveal dates) ; GET https://api.usaspending.gov/api/v2/agency/{toptier}/federal_account/?fiscal_year=2026 (account-level obligations + gross outlays)"
+  access: "free"  # anonymous JSON POST, no key; be polite (a few req/s)
+  cadence: "monthly; period P (month m) revealed ~30 days after month-end (P10 = Jul-2026 revealed 2026-09-01); quarter-end periods ~45 days (FY26 Q3 revealed 2026-08-15); DoD FPDS awards themselves lag 90 days"
+  history: "File C from FY2017 (DATA Act); quarterly periods through ~FY2020, monthly since; award search time_period >= 2007-10-01"
+  measures: "lifetime outlays per award; FYTD-cumulative gross outlay per award x TAS x object class x program activity per period; obligations per period; recipient UEI + parent"
+  mechanisms: [outlay, recompete_risk]
+  levels: [federal]
+  lead_thesis: "outlays are the invoices the government paid = recognized revenue for cost-plus/T&M work and milestone revenue for FFP; trailing-90-day outlay YoY nowcasts the vendor's federal revenue growth 1-2 months before the print; obligated-but-not-outlaid balance / burn = runway, which flags an expiring or under-funded contract (recompete_risk) before the period-of-performance end"
+  lead_time: "0 vs award; 1-2.5 months vs earnings (2 of 3 months of a quarter are revealed before the print)"
+  tickers: [MMS, SAIC, CACI, LDOS, BAH, PSN, VVX, KBR, CNDT, GD, LHX, HII]
+  mapping: "recipient UEI + parent_recipient_name -> chapter 00 chain (SEC company_tickers.json via src/data/resolve.py); child recipients ('MAXIMUS FEDERAL SERVICES, INC.', 'MAXIMUS EDUCATION LLC') roll up by parent UEI"
+  materiality_basis: "MAXIMUS (MMS, KB cap $2.93B): CMS contact-center contract 75FCMC22C0038 obligated $2,779.7M / outlaid $2,583.2M through FY26 P10; FY26 FYTD outlays $620.3M = 21% of cap and ~12% of ~$5.3B revenue, so a +/-10% swing = 2% of cap. CNDT (cap $216M): any $50M/yr federal contract = 23% of cap. GD ($94.6B): a $1B outlay swing = 1%. -> materiality 3"
+  signal_sketch: "per ticker T (sum over mapped awards, all agencies): m_t = FYTD-cumulative gross outlay differenced within the FY (first period of the FY = its own value); A90 = sum of the last 3 revealed months; YoY = A90 / A90 one FY earlier - 1; runway_yrs = (sum total_obligation - sum total_outlay) / (A90*4); signal = clip(tanh(YoY/0.15) - 0.5*[runway < 0.5 and no new obligation in 90d], -1, 1), dated on the period's submission_reveal_date. Worked (MMS award 75FCMC22C0038): FY26 P8-P10 outlays $219.9M vs FY25 P8-P10 $232.2M -> YoY -5.3%; FYTD through P10 $620.3M vs $614.9M (+0.9%); obligated-not-outlaid $196.5M vs ~$74M/month burn -> runway 2.7 months with PoP end 2026-09-10 -> recompete flag (join chapter 02)."
+  pipeline_fit: "gov_outlays(level='federal', jurisdiction='US', agency='HHS-CMS', vendor_name='MAXIMUS FEDERAL SERVICES, INC.', ticker='MMS', period='2026-07', amount=47.69e6, source='usaspending_file_c') - one row per award x period delta; ticker-level signal -> security_sentiment"
+  ladder_fit: "data_landed L2: 'Federal outlays to {ticker} {+/-X}% YoY (trailing 90d, ${A90}M); obligated-not-outlaid runway {N} months' - only when |YoY| > 25% and A90*4 > 2% of market cap, or runway < 3 months on a contract > 5% of revenue; else none"
+  scores: {lead: 2, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 4}
+  composite: 26
+  tier: P1
+  validation: "lead-lag: for ~60 mapped federal-services tickers, quarterly outlay growth (monthly deltas re-binned to the vendor's fiscal quarter) vs next reported revenue growth and vs a revenue-surprise proxy (reported - trailing-4q trend) from EDGAR XBRL companyfacts (Revenues / RevenueFromContractWithCustomerExcludingAssessedTax), FY2021-FY2025 (~1,000 vendor-quarters), by materiality bucket (outlays/revenue > 30%, 10-30%, < 10%); pass: Spearman rho > 0.3 in the top bucket and sign agreement > 60%. Event study: CAR(-5,+20) around submission_reveal_date for top vs bottom quintile of trailing-90d outlay YoY (mapped tickers, cap < $10B) vs matched controls (sector, cap, no federal exposure); pass: spread > 1.5%, t > 2, and >= the momentum 12-1 bar. Recompete leg: CAR of low-runway incumbents from PoP end -90d to +30d split by re-win."
+  verified: "yes 2026-09-11"
+  caveats: "DoD File C outlays are sparse/unreliable (HII DDG-51 contract N0002416C2116: $12.8B obligated, $26.0M outlays reported, 27 File C rows) - use MTS/DTS for defense; gross_outlay_amount is FYTD-cumulative (diff within FY; Oct row is its own value; negative deltas = corrections); rows are per TAS x object class x program activity (sum per period); quarter-end periods reveal later (~45d); pre-FY2021 data quarterly; recipient child/parent naming messy (chapter 00); award-search 'Total Outlays' is lifetime cumulative; no per-recipient outlay rollup endpoint (spending_by_category/recipient returns total_outlays=null) -> paginate awards/funding per award (100/page) or use the File C bulk download (next record); curl -g not needed here (JSON POST)."
+
+- id: ca_open_fiscal_vendor_txns
+  name: "California Open FI$Cal - Monthly Vendor Transaction files (state payments by vendor)"
+  provider: "California Department of FI$Cal (Open FI$Cal transparency portal)"
+  endpoint: "pointer CSV https://adwoutputfilesadlsstore.blob.core.windows.net/transparency/MonthlyVendorTransactionPointer/MonthlyVendorTransactionPointer.csv -> monthly files https://adwoutputfilesadlsstore.blob.core.windows.net/transparency/MonthlyVendorTransactionFiles/Vendor_FY{yy}P{pp}.csv (Vendor_FY25P11.csv = May 2026, 127 MB; supports HTTP Range) ; by-department variant via https://open.fiscal.ca.gov/dept_vendor_transaction.html ; portal https://open.fiscal.ca.gov/download-expenditures.html"
+  access: "free"  # direct blob download, no key
+  cadence: "monthly; latest period May 2026 (FY25 P11) uploaded 2026-08-01 -> ~2-month lag; the whole history is re-uploaded on each refresh"
+  history: "FY2015-16 P1 (Jul 2015) -> present; 119 monthly files, 4 MB (2016) to ~130 MB (2026) each"
+  measures: "one row per vendor transaction: business_unit, agency_name, department_name, document_id, accounting_date, fiscal_year_begin, accounting_period, VENDOR_NAME, account/category/description, fund, program, budget_reference, monetary_amount (e.g. 'CONDUENT STATE & LOCAL SOL INC', Office of Systems Integration, 2016-07-31, $1,712,904.73)"
+  mechanisms: [outlay, recompete_risk]
+  levels: [state]
+  lead_thesis: "California is the largest state buyer ($300B+ budget); monthly vendor-level payments are a revenue nowcast for state-exposed listed vendors (Medi-Cal plans, IT/BPO, corrections health, road builders) 1-2 months before their quarter; a payment stream that stops is a contract transition realized"
+  lead_time: "0 vs award; 1-2 months vs earnings"
+  tickers: [CNC, MOH, CNDT, MMS, TYL, GVA, STRL, DVA, JCI, GEO, CXW, ELV]
+  mapping: "VENDOR_NAME -> src/data/resolve.py fuzzy -> ticker, plus a hand alias table for subsidiaries/DBAs ('HEALTH NET COMMUNITY SOLUTIONS' -> CNC, 'CONDUENT STATE & LOCAL SOL INC' -> CNDT) per chapter 00"
+  materiality_basis: "Medi-Cal capitation: Molina Healthcare of California ~0.6M members (Jul 2026: San Diego 244,222 + Sacramento 62,319 + LA/Inland Empire/Imperial) x ~$4k/yr = ~$2.5B/yr = 25% of MOH cap ($10.1B); CNDT (cap $216M): a single $50M/yr CA BPO contract = 23% of cap -> materiality 3"
+  signal_sketch: "per vendor alias group -> ticker: monthly sum(monetary_amount) by accounting_period; trailing-3-month sum YoY; z vs trailing-3y; exclude refund/pass-through account categories; signal = tanh(YoY/0.2); dated on the pointer file's UploadDate"
+  pipeline_fit: "gov_outlays(level='state', jurisdiction='CA', agency=department_name, vendor_name=VENDOR_NAME, ticker, period='2026-05', amount, source='ca_open_fiscal')"
+  ladder_fit: "none (KB table; the ladder can read it through a future kb_tools function)"
+  scores: {lead: 2, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 4}
+  composite: 26
+  tier: P1
+  validation: "lead-lag: CA payments YoY (3-month) vs next-quarter revenue growth for the ~12 mapped tickers, FY2016-FY2025 (~450 ticker-quarters); pass rho > 0.3 for tickers with CA share > 10% of revenue (MOH, CNDT). Event study: CAR(-5,+20) around monthly upload dates split by payment surprise - expect null (nobody watches; the lead-lag is the real test)."
+  verified: "yes 2026-09-11 (pointer CSV; FY16P01 full file rows incl. CONDUENT; FY25P11 header + rows via Range request)"
+  caveats: "~130 MB per month, ~8 GB history; files regenerate (all UploadDate 2026-08-01) -> re-download on refresh; accounting_date is the entry date, not the cash date; capitation/local-assistance rows are grants (flag by account_category); vendor names are free-text ALL CAPS with abbreviations; CA fiscal year Jul-Jun (P11 = May)."
+
+- id: cms_ma_enrollment_monthly
+  name: "CMS Medicare Advantage / Part D monthly enrollment by contract (with parent organization)"
+  provider: "Centers for Medicare & Medicaid Services"
+  endpoint: "index https://www.cms.gov/data-research/statistics-trends-and-reports/medicare-advantagepart-d-contract-and-enrollment-data/monthly-enrollment-contract ; month page .../monthly-enrollment-contract/enrollment-contract-2026-08 -> zip https://www.cms.gov/files/zip/monthly-enrollment-contract-august-2026.zip (Monthly_Report_By_Contract_2026_08.csv: Contract Number, Organization Type, Plan Type, Organization Name, Organization Marketing Name, Parent Organization, Contract Effective Date, Offers Part D, MAOnly, PartD, Enrollment) ; national totals: https://data.cms.gov/data-api/v1/dataset/d7fabe1e-d19b-4333-9eff-e80e0643f2fd/data?filter[BENE_GEO_LVL]=National (MA_AND_OTH_BENES)"
+  access: "free"  # zip/CSV, no key
+  cadence: "monthly; posted ~7th-10th of the month FOR that month (Aug-2026 file dated 2026-08-07)"
+  history: "monthly by-contract zips from 2007; by plan/state/county variants"
+  measures: "enrollment per contract (MA-PD, MA-only, PDP, cost, PACE) with parent organization; cells < 11 suppressed as '*'"
+  mechanisms: [outlay]
+  levels: [federal]
+  lead_thesis: "MA capitation = members x benchmark PMPM; monthly membership by parent nowcasts MA premium revenue (>= 50% of revenue for HUM/ALHC/CLOV, ~30% for UNH/CVS) 1-2 months before the quarter; the DTS first-business-day HI+SMI withdrawal is the cash-side cross-check"
+  lead_time: "0 vs award; 1-2 months vs earnings"
+  tickers: [UNH, HUM, CVS, ELV, CNC, MOH, ALHC, CLOV]
+  mapping: "Parent Organization column -> ticker (hand table; merged parents such as 'Elevance Health, Inc. & BCBSMA & BCBSRI & BCBSVT' need a rule)"
+  materiality_basis: "Aug-2026 vs Aug-2025, MA-only (Local/Regional CCP, PFFS, MSA; PDP and employer-only excluded): ALHC 296,228 vs 226,182 (+31.0%) = +70k members x ~$14k/yr = ~+$1.0B revenue on a $4.5B cap (22%); CLOV 157,895 vs 107,430 (+47.0%); HUM 7,201,837 vs 5,808,333 (+24.0%); UNH 9,336,283 vs 10,219,007 (-8.6%); ELV 1,901,517 vs 2,254,762 (-15.7%); CNC -5.5%; MOH +2.1%; CVS -0.4%; total MA 35,941,076 (+2.7%) -> materiality 4"
+  signal_sketch: "per parent: MA-only enrollment m/m and YoY; surprise = m/m - trailing-6-month mean m/m (January = AEP step, model separately); z vs the parent's own history; signal = tanh(z/2) dated on the posting date; cross-check the DTS HI+SMI first-business-day withdrawal YoY (Apr-1-2026 $45,572M vs Apr-1-2025 $41,569M = +9.6%)"
+  pipeline_fit: "commodity_series-style panel (source='cms_ma_enrollment', series_id=parent, date, value=members, unit='members') per the July catalog's proposed table; signed per-ticker value -> security_sentiment"
+  ladder_fit: none
+  scores: {lead: 2, uniqueness: 2, materiality: 4, cleanliness: 5, build_cost: 5}
+  composite: 26
+  tier: P1
+  validation: "lead-lag: quarterly-average MA members YoY vs next reported MA premium revenue growth (XBRL segment revenue where tagged, else total premiums) for the 8 parents 2010-2025 (~500 parent-quarters); expect rho > 0.5 (mechanical). The trading test is the event study: CAR(-1,+5) around the monthly posting date for parents whose m/m surprise is in the top/bottom decile vs the other parents; pass if spread > 1%, t > 2; H0 (no edge) is the likely result because the sell side tracks this file."
+  verified: "yes 2026-09-11 (Aug-2026 and Aug-2025 zips parsed; 968 / 983 contract rows)"
+  caveats: "widely followed (uniqueness 2); the Enrollment column mixes PDP and employer contracts -> filter Organization Type; parent labels change with M&A (re-map by contract number); suppressed cells; January reflects AEP (discontinuity); membership is not revenue (risk scores, benchmarks, Star bonuses)."
+
+- id: state_mco_plan_enrollment
+  name: "State Medicaid managed-care enrollment by plan (CA DHCS monthly CSV; TX HHSC monthly xlsx; FL AHCA monthly xls)"
+  provider: "CA Dept of Health Care Services (data.chhs.ca.gov CKAN); Texas HHSC; Florida AHCA"
+  endpoint: "CA: https://data.chhs.ca.gov/api/3/action/package_show?id=medi-cal-managed-care-enrollment-report -> CSV https://data.chhs.ca.gov/dataset/c6ccef54-e7a9-4ebd-b79a-850b72c4dd8c/resource/95358a7a-2c9d-41c6-a0e0-405a7e5c5f18/download/open-data-portal-managed-care-enrollment-count-july-2026.csv (Enrollment Month, Plan Type, County, Plan Name, Count of Enrollees; 31,372 rows 2007-01 -> 2026-07) ; TX: https://www.hhs.texas.gov/about/records-statistics/data-statistics/healthcare-statistics -> https://www.hhs.texas.gov/sites/default/files/documents/mco-enrollment-by-sda-prelim.xlsx ('HHSC Forecasting, May 2026'; plans incl. Molina Healthcare of Texas, Superior, Wellpoint, Aetna, Community Health Choice) ; FL: https://ahca.myflorida.com/medicaid/medicaid-finance-and-analytics/medicaid-data-analytics/medicaid-monthly-enrollment-report.html (ENR_YYYYMM.xls monthly; latest ENR_202607)"
+  access: "free"  # CKAN API (CA) / static files (TX, FL), no key
+  cadence: "CA monthly ~6 weeks after the month (Jul-2026 posted by early Sep); TX monthly prelim ~3 months; FL monthly ~6 weeks"
+  history: "CA 2007-01 -> present; TX SFY2022 -> (final per SFY + rolling prelim); FL 2015 -> present"
+  measures: "enrollees per plan x county/region x month; CA also publishes capitation rates by plan model (data.chhs.ca.gov 'Medi-Cal Managed Care Capitation Rates')"
+  mechanisms: [outlay, recompete_risk]
+  levels: [state]
+  lead_thesis: "plan-level membership x state capitation rate = monthly Medicaid revenue per parent per state, 1-2 months before the print; a step change is a contract award/loss taking effect - the realized end of a chapter-04 re-procurement"
+  lead_time: "0 vs award (it realizes it); 1-2 months vs earnings"
+  tickers: [MOH, CNC, ELV, CVS, UNH, HUM]
+  mapping: "plan name -> parent hand table (Health Net / CalViva -> CNC; Molina -> MOH; Superior -> CNC; Wellpoint & Simply -> ELV; Sunshine -> CNC; Aetna Better Health -> CVS; UnitedHealthcare Community Plan -> UNH; Humana Healthy Horizons -> HUM)"
+  materiality_basis: "MOH (cap $10.1B): Molina Healthcare of California Jul-2026 rows (San Diego 244,222; Sacramento 62,319; plus LA, Riverside/San Bernardino, Imperial) = ~0.6M members = ~$2.5B/yr = 25% of cap; the Jan-2024 CA re-procurement moved hundreds of thousands of members between Health Net (CNC) and Molina in one month -> materiality 4"
+  signal_sketch: "per (state, parent): members_t; m/m and YoY; transition detector: |m/m| > 10% on a plan > 100k members -> dated event +1 gainer / -1 loser; run-rate: sum over states of members x published capitation rate -> revenue nowcast; continuous signal = tanh(YoY/0.1), dated on the file posting date"
+  pipeline_fit: "commodity_series-style panel (source='state_mco_enrollment', series_id=state|plan, value=members); transition events -> security_sentiment(signed_value=+/-1, detail='CA Medi-Cal Jan-2024: Health Net -X, Molina +Y members')"
+  ladder_fit: "data_landed L2: '{state} Medicaid plan enrollment: {plan} ({ticker}) {+/-X}% m/m ({N} members)' when |m/m| > 10% on a plan > 100k members (contract transition); else none"
+  scores: {lead: 2, uniqueness: 3, materiality: 4, cleanliness: 5, build_cost: 2}
+  composite: 25
+  tier: P1
+  validation: "lead-lag: per parent, sum of plan members across CA+TX+FL (~35% of listed-MCO Medicaid membership) YoY vs next-quarter Medicaid premium revenue growth (XBRL) 2016-2025 (~200 parent-quarters); pass rho > 0.4. Event study: CAR(-5,+20) on the first monthly file showing a > 10% plan step (transition realized) for gainer vs loser vs a matched MCO control; n is small (~15 transitions) - descriptive only."
+  verified: "yes 2026-09-11 (CA CSV rows through 2026-07 incl. Molina/Health Net; TX xlsx downloaded, plan names read from sharedStrings; FL file list and ENR_202607 link seen, file not parsed)"
+  caveats: "three formats (CSV / xlsx / legacy xls) and ~10 more states needed for coverage (OH, MI, WA, NY, IL, GA, ...); plan names change (Health Net -> 'CalViva' / 'Health Net Community Solutions'); county/region splits need aggregation; capitation rates annual and risk-adjusted; TX prelim files are overwritten in place (archive every pull)."
+
+- id: cms_hospice_hha_provider_payments
+  name: "CMS Medicare Post-Acute Care Utilization - Hospice and Home Health Agency by Provider (annual FFS payments) + Hospice/HHA All Owners"
+  provider: "Centers for Medicare & Medicaid Services (data.cms.gov)"
+  endpoint: "hospice https://data.cms.gov/data-api/v1/dataset/4e73f1b5-82cb-4682-8ad2-28493f0b6840/data?size=2000&keyword=VITAS ; home health https://data.cms.gov/data-api/v1/dataset/43ef03ce-2b60-40a8-958e-146195b5fec7/data?size=2000&keyword=ENHABIT ; ownership: hospice https://data.cms.gov/data-api/v1/dataset/e983965e-1603-4cb8-82b5-c40090e380d1/data , HHA https://data.cms.gov/data-api/v1/dataset/fc009b2d-7846-44b1-b4a1-692f0c143879/data ; catalog https://data.cms.gov/data.json"
+  access: "free"  # JSON API (size <= 5000, keyword/filter params) + CSV, no key
+  cadence: "annual; FY2024 data modified 2026-08-11 (~20-month lag)"
+  history: "2014-2024 (DCAT temporal)"
+  measures: "per provider (CCN, PRVDR_NAME, STATE): BENE_DSTNCT_CNT, TOT_EPSD_STAY_CNT, TOT_SRVC_DAYS, TOT_CHRG_AMT, TOT_ALOWD_AMT, TOT_MDCR_PYMT_AMT, TOT_MDCR_STDZD_PYMT_AMT, case-mix percentages; national FY2024 hospice Medicare payments $27,688,802,062"
+  mechanisms: [outlay]
+  levels: [federal]
+  lead_thesis: "no lead - it is the audited ground truth for mapping provider names to chains and for each listed operator's Medicare share of revenue; it validates whether any monthly proxy (enrollment, DTS Medicare lines) tracks realized payments"
+  lead_time: "none (~20-month lag)"
+  tickers: [CHE, EHAB, ADUS, PNTG, AVAH, HUM, UNH]
+  mapping: "PRVDR_NAME keyword -> chain (VITAS -> CHE, ENHABIT -> EHAB, AMEDISYS -> UNH, CENTERWELL -> HUM, AVEANNA -> AVAH); ADDUS and PENNANT operate under local brand names -> roll up through the All Owners datasets (owner organization names)"
+  materiality_basis: "FY2024 Medicare payments: VITAS 32 providers $1,409.8M / 73,632 beneficiaries (CHE cap $5.79B -> 24% of cap); Amedisys hospice $580.4M + HHA $810.2M; Enhabit hospice $183.6M + HHA $444.9M; CenterWell HHA $603.5M (HUM); Aveanna HHA $86.9M (AVAH cap $1.69B, 5%); private comps Gentiva $954.0M, Compassus $495.5M, BAYADA HHA $353.0M -> materiality 3"
+  signal_sketch: "none as a trading signal; annual chain totals -> Medicare share of revenue (exposure weights for the DTS/MTS baskets) and a per-chain YoY sanity check against reported revenue"
+  pipeline_fit: "gov_outlays(level='federal', jurisdiction='US', agency='HHS-CMS-Medicare', vendor_name=chain, ticker, period='FY2024', amount, source='cms_pac_provider')"
+  ladder_fit: none
+  scores: {lead: 1, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 5}
+  composite: 25
+  tier: P1
+  validation: "not a lead source; use it as the dependent variable: does chain Medicare payment growth FY->FY match reported segment revenue growth (XBRL)? A mapping-quality check (expect rho > 0.8 for CHE / EHAB). The composite overstates it: annual with a 20-month lag, validation/mapping use only."
+  verified: "yes 2026-09-11 (VITAS 32 rows; ENHABIT 57 hospice / 139 HHA; AMEDISYS 82 / 175; CENTERWELL 226; AVEANNA 44 rows aggregated)"
+  caveats: "annual, ~20-month lag; FFS only (MA hospice carve-in / VBID changes coverage); provider names vary by CCN (keyword match misses rebrands); Addus / Pennant not findable by name; small-count suppression."
+
+- id: usaspending_file_c_account_download
+  name: "USAspending Custom Account Data download - File C (award financial) monthly bulk"
+  provider: "U.S. Treasury / USAspending.gov"
+  endpoint: "POST https://api.usaspending.gov/api/v2/download/accounts/ body {account_level: 'treasury_account'|'federal_account', filters: {fy, quarter|period, submission_types: ['award_financial'], agency, budget_function, ...}, file_format: 'csv'} -> async job ; poll GET https://api.usaspending.gov/api/v2/download/status/?file_name=... ; agencies: POST https://api.usaspending.gov/api/v2/bulk_download/list_agencies/ {type: 'account_agencies'} ; UI https://www.usaspending.gov/download_center/custom_account_data"
+  access: "free"  # anonymous
+  cadence: "monthly, same reveal calendar as usaspending_award_outlays_api; also monthly full 'Database Download' PostgreSQL dumps"
+  history: "FY2017 -> present (quarterly to ~FY2020, monthly after)"
+  measures: "File C rows per award (PIID/FAIN/URI + agency ids) x TAS x object class x program activity x DEFC: transaction_obligated_amount, gross_outlay_amount_FYB_to_period_end, USSGL balances per period; File A (account balances) and File B (program activity / object class) in the same request"
+  mechanisms: [outlay]
+  levels: [federal]
+  lead_thesis: "same data as the API record but for the whole universe in one file per agency-period: build the vendor x month outlay panel once, then update monthly - the backtest dataset for the lead-lag test"
+  lead_time: "as usaspending_award_outlays_api"
+  tickers: []  # universe-wide; award ids join to award search / File D1 for recipient UEI
+  mapping: "award id (PIID + agency) -> award -> recipient UEI / parent -> resolve (chapter 00); File C carries no recipient name"
+  materiality_basis: "as usaspending_award_outlays_api (same data); infra record - scores as infrastructure"
+  signal_sketch: "none directly; produces the vendor x period outlay panel the API record's signal reads"
+  pipeline_fit: "staging parquet per agency x period -> merge into gov_outlays (award-level deltas keyed uid = hash(award_id, TAS, period)); ingest_log cadence 'monthly on reveal date'"
+  ladder_fit: none
+  scores: {lead: 2, uniqueness: 4, materiality: 3, cleanliness: 3, build_cost: 3}
+  composite: 24
+  tier: P1
+  validation: "same as usaspending_award_outlays_api; this is the data path for the backtest (5 fiscal years x 24 CFO Act agencies)"
+  verified: "yes 2026-09-11 (endpoint live: an incomplete request returns 422 'filters|fy is a required field'; account_agencies list fetched; File C rows verified through awards/funding - no bulk file was generated, to avoid a needless server job)"
+  caveats: "async job (minutes) and multi-100 MB CSVs per agency-year; DoD 'award_financial' is mostly obligations (outlay gaps); award ids must be joined to D1/D2 award files for recipients; period vs quarter parameter semantics changed in 2020; column names differ from API field names (gross_outlay_amount_FYB_to_period_end vs gross_outlay_amount)."
+
+- id: ny_open_book_checkbook
+  name: "Open Book New York - State Checkbook (payments by payee) and State Spending exports"
+  provider: "New York State Office of the State Comptroller"
+  endpoint: "https://wwe2.osc.state.ny.us/transparency/checkbook/chkbkMain.cfm (payee search form frmCheckbookSearch -> checkBookRpt.cfm; tab-delimited 'Export Data' incl. a full-file option) ; https://wwe2.osc.state.ny.us/transparency/spending/spndMain.cfm ; contracts https://wwe2.osc.state.ny.us/transparency/contracts/contractsearch.cfm ; data.ny.gov has only narrow vendor-payment sets (e.g. rb9h-9fit 'Design & Construction Capital Projects Vendor Payments', quarterly)"
+  access: "free"  # ColdFusion forms (POST), no REST API
+  cadence: "payments posted continuously; exports on demand; NY fiscal year Apr-Mar"
+  history: "SFY2012-13 -> present (checkbook); contracts since 2008"
+  measures: "payee, agency, purpose (expense category), payment date, amount; contract number, value, dates"
+  mechanisms: [outlay, recompete_risk]
+  levels: [state]
+  lead_thesis: "as California: NY ($230B budget) pays Medicaid plans (Fidelis Care -> CNC), IT/BPO, construction and testing vendors monthly; payee totals nowcast state-exposed revenue 1-2 months before the print"
+  lead_time: "0 vs award; 1-2 months vs earnings"
+  tickers: [CNC, MOH, CNDT, MMS, TYL, GVA]
+  mapping: "payee name -> resolve (+ alias table: 'FIDELIS CARE' -> CNC)"
+  materiality_basis: "Fidelis Care (CNC) ~2.5M NY Medicaid/CHP/Essential Plan members = ~$12B/yr = 40% of CNC cap ($30.1B) - though capitation flows partly through Medicaid, not the vendor checkbook; CNDT NY contracts (E-ZPass, eMedNY successor) ~$100M+/yr vs a $216M cap -> materiality 3"
+  signal_sketch: "as ca_open_fiscal_vendor_txns (monthly payee totals -> 3-month YoY -> tanh(YoY/0.2)); dated on export date"
+  pipeline_fit: "gov_outlays(level='state', jurisdiction='NY', agency, vendor_name=payee, ticker, period, amount, source='ny_open_book')"
+  ladder_fit: none
+  scores: {lead: 2, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 2}
+  composite: 24
+  tier: P1
+  validation: "same lead-lag design as ca_open_fiscal_vendor_txns, SFY2013-2025"
+  verified: "no: search and export pages load (payee form, tab-delimited export options seen) but a scripted POST was rejected (HTTP 411 on the redirect) - rows not fetched; an interactive export is needed to confirm columns"
+  caveats: "no API; the full-file export is large and UI-rate-limited; the old wwe1 URLs 404 (moved to wwe2); ColdFusion form/session handling; payee names free-text."
+
+- id: cms_medicaid_enrollment_monthly
+  name: "Medicaid & CHIP monthly enrollment by state (Performance Indicator data) + annual managed-care enrollment by plan and parent"
+  provider: "CMS / data.medicaid.gov (DKAN)"
+  endpoint: "monthly by state: https://data.medicaid.gov/api/1/datastore/query/6165f45b-ca93-5bb5-9d06-db29c692a360/0?limit=100&sorts[0][property]=reporting_period&sorts[0][order]=desc (state_abbreviation, reporting_period, total_medicaid_enrollment, total_medicaid_and_chip_enrollment, preliminary_or_updated, applications, determinations; 11,016 rows since 2013-09) ; annual plan-level: https://data.medicaid.gov/api/1/datastore/query/0bef7b8a-c663-5b14-9a46-0b5c2b86b0fe/0?conditions[0][property]=plan_name&conditions[0][value]=%25Molina%25&conditions[0][operator]=like (state, program_name, plan_name, parent_organization, total_enrollment, year; 7,804 rows 2016-2024) ; catalog https://data.medicaid.gov/api/1/metastore/schemas/dataset/items"
+  access: "free"  # DKAN JSON API, no key (curl -g for the bracketed params)
+  cadence: "monthly state file ~3-4 months after the month (latest 202605 'P' preliminary as of 2026-09-11; revised to 'U' later); plan-level annual (2024 posted Feb 2026)"
+  history: "2013-09 -> present (state monthly); 2016-2024 (plan-level)"
+  measures: "state enrollment counts (Medicaid, CHIP, child, adult; applications; determinations; call-center stats); plan enrollment (Medicaid-only, dual, total) with parent_organization"
+  mechanisms: [outlay]
+  levels: [federal, state]
+  lead_thesis: "state enrollment x plan share (annual) = per-parent Medicaid membership nowcast for CNC/MOH/ELV/UNH/CVS; the federal cash side is the DTS line 'HHS - Grants to States for Medicaid' (FYTD 2026-09-09 $680,310M vs $626,103M, +8.7%) and MTS line 2788 ($598.2B vs $553.5B FYTD Jul, +8.1%)"
+  lead_time: "0 vs award; ~0-1 month vs earnings (the 3-4-month lag eats most of the lead)"
+  tickers: [CNC, MOH, ELV, UNH, CVS, HUM]
+  mapping: "state -> plan shares from the annual plan-level file (parent_organization populated for 2024) -> parent ticker; state_mco_plan_enrollment supplies the monthly plan-level series where a state publishes one"
+  materiality_basis: "MOH (cap $10.1B): 2024 plan file shows Molina Illinois 296,965 + Iowa 177,800 + ... (~5M Medicaid members, ~$30B revenue); a 5% state-level enrollment miss = ~$1.5B revenue = 15% of cap -> materiality 3 (state-level only, 3-4-month lag)"
+  signal_sketch: "per state s: enrollment m/m and YoY (use 'U' rows for history, 'P' for the latest); per parent p: sum_s share_{p,s} x delta_enrollment_s -> members; z vs trailing-3y; signal = tanh(z/2) dated on the dataset 'modified' date"
+  pipeline_fit: "commodity_series-style panel (source='medicaid_enrollment', series_id=state|parent, value=members); per-ticker signal -> security_sentiment; the DTS/MTS Medicaid lines -> gov_outlays"
+  ladder_fit: none
+  scores: {lead: 2, uniqueness: 3, materiality: 3, cleanliness: 2, build_cost: 5}
+  composite: 23
+  tier: P1
+  validation: "lead-lag: parent-weighted state enrollment YoY (as of the quarter's last available month) vs next-quarter Medicaid premium revenue growth (XBRL) for CNC/MOH/ELV 2016-2025; pass rho > 0.3 once the 2023-24 unwinding is handled as a regime dummy; event study around the monthly posting date - expect null."
+  verified: "yes 2026-09-11"
+  caveats: "3-4-month lag and preliminary -> updated revisions; plan shares are annual; managed-care penetration and PMPM differ by eligibility group (expansion adults vs LTSS); the 2023-2024 unwinding dominates any recent backtest; DKAN query syntax (sorts / conditions arrays) is finicky."
+
+- id: state_checkbooks_tx_oh_fl
+  name: "Other state checkbooks - Texas Comptroller 'Payments to Payee' (QlikView), Ohio Checkbook, Florida DFS Vendor Payment Search + FACTS contract payments"
+  provider: "Texas Comptroller of Public Accounts; Ohio Office of Budget & Management (Ohio Checkbook); Florida Department of Financial Services"
+  endpoint: "TX: https://comptroller.texas.gov/transparency/open-data/dashboards.php -> https://bivisual.cpa.texas.gov/CPA/opendocnotoolbar.htm?document=documents%5CTR_Master_UI.qvw (QlikView 'Payments to Payee'); data.texas.gov Socrata has only county/category aggregates (e.g. 2zpi-yjjs 'Texas State Expenditures By County 2024'); payee self-lookup https://fmx.cpa.texas.gov/fmx/payment/resources/ (TIN-keyed). OH: https://checkbook.ohio.gov/ ('Search Expenses Paid'; the Downloads page describes semi-annual files but renders no links without JS; the data.ohio.gov checkbook view 404s). FL: https://fs.fldfs.com/dispub2/cvphsrch.htm (Vendor Payment Search, form) ; https://facts.fldfs.com/Search/ContractSearch.aspx (FACTS contracts with payment history, form)"
+  access: "free"  # interactive dashboards / forms, no API
+  cadence: "payments refreshed daily-monthly inside the apps"
+  history: "TX FY2010 ->; OH FY2008 ->; FL FY2010 -> (FACTS 2013 ->)"
+  measures: "payee/vendor name, agency, category/object, amount, date; FL FACTS: contract id, vendor, total value, paid-to-date"
+  mechanisms: [outlay]
+  levels: [state]
+  lead_thesis: "as California; TX ($150B) and FL ($117B) are the #2/#3 state Medicaid MCO payers (Superior / Sunshine -> CNC; Molina TX -> MOH; Wellpoint / Simply -> ELV; Humana FL), and TX/FL corrections and IT vendors are listed"
+  lead_time: "0 vs award; 1-2 months vs earnings"
+  tickers: [CNC, MOH, ELV, HUM, CVS, MMS, CNDT, GEO, CXW, TYL]
+  mapping: "vendor name -> resolve (+ alias table)"
+  materiality_basis: "Molina Healthcare of Texas (STAR / STAR+PLUS / CHIP) ~400k members = ~$2B/yr = 20% of MOH cap; GEO / CXW FL and TX corrections contracts $100-300M/yr vs $3.9B / $2.9B caps (3-10%) -> materiality 3"
+  signal_sketch: "as ca_open_fiscal_vendor_txns if a bulk path is found; otherwise FL FACTS paid-to-date per contract as a per-contract burn series"
+  pipeline_fit: "gov_outlays(level='state', jurisdiction in ('TX','OH','FL'), ...)"
+  ladder_fit: none
+  scores: {lead: 2, uniqueness: 4, materiality: 3, cleanliness: 3, build_cost: 1}
+  composite: 22
+  tier: P1
+  validation: "as ca_open_fiscal_vendor_txns, per state, once a bulk path exists; otherwise skip"
+  verified: "no: dashboard/form pages load (TX QlikView, OH app, FL DFS + FACTS) but no rows were fetched; no bulk file or API found for any of the three"
+  caveats: "QlikView (TX) and ASP.NET (OH / FL) apps -> brittle browser automation; OH downloads semi-annual; FL Vendor Payment Search needs a vendor name per query; TX Socrata aggregates lack payee; for MCO exposure in these states prefer state_mco_plan_enrollment."
+
+- id: dts_daily_withdrawals
+  name: "Daily Treasury Statement - Table II deposits and withdrawals of operating cash (agency / program withdrawal lines)"
+  provider: "U.S. Treasury, Bureau of the Fiscal Service (Fiscal Data API)"
+  endpoint: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/dts/deposits_withdrawals_operating_cash?filter=transaction_type:eq:Withdrawals&sort=-record_date&page[size]=100 (use curl -g; fields record_date, transaction_catg, transaction_today_amt, transaction_mtd_amt, transaction_fytd_amt; filter=record_date:eq:YYYY-MM-DD for one day)"
+  access: "free"  # no key; JSON/CSV/XML
+  cadence: "each federal business day ~16:00 ET for the prior business day; today / MTD / FYTD columns"
+  history: "2005-10-03 -> present (281,942 rows); withdrawal categories re-cut 2023-10-02 ('Defense Vendor Payments (EFT)' last seen 2023-09-29 with FYTD $382,713M -> 'Dept of Defense (DoD) - misc' from FY2024)"
+  measures: "$ millions across ~90 withdrawal categories: DoD misc / Health / Military Active Duty Pay / Military Retirement; HHS Federal Hospital Insurance and Supplementary Medical Insurance trust funds, Grants to States for Medicaid, Marketplace Payments, Medicare Prescription Drugs, NIH, CDC; VA and VA Benefits; DOT FHWA / FTA / FAA / FRA; Education; NASA; DOE; Federal Salaries; Interest; tax refunds"
+  mechanisms: [outlay]
+  levels: [federal]
+  lead_thesis: "daily agency-level cash out the door gives a sector/program run-rate weeks before the MTS and months before the vendor's quarter; the first-business-day HI+SMI spike is the monthly Medicare Advantage / Part D capitation payment to plans"
+  lead_time: "0 vs award; 1-3 months vs the recipient's quarterly report"
+  tickers: []  # sector baskets: defense HII/GD/LMT/NOC/LHX/KTOS/MRCY/AVAV; MA and Part D UNH/HUM/CVS/ELV/CNC/ALHC; Medicaid MCOs CNC/MOH/ELV; highway VMC/MLM/GVA/STRL/ROAD; ED servicers MMS
+  mapping: "sector -> pure-plays (category -> exposure basket weighted by 10-K segment mix); no vendor names"
+  materiality_basis: "'Dept of Defense (DoD) - misc' FYTD $474,395M (2026-09-09) vs $440,757M (2025-09-09) = +7.6%: a 7.6% swing on ~$500B of DoD non-pay outlays is ~$34B/yr spread over a prime universe of ~$700B combined cap -> < 5% even if fully attributed, and per-ticker attribution is impossible -> materiality 2. Other FYTD YoY on the same day: Medicaid grants +8.7%; VA +3.6%; FHWA -4.6%; NASA -4.2%; Education -11.8%"
+  signal_sketch: "per category c: FYTD YoY = fytd_t / fytd(same fiscal day, prior FY) - 1, plus a 20-business-day rolling-sum YoY; z-score vs the trailing-3y distribution of the same metric; first-business-day rule: HI + SMI withdrawal on the first business day of month m = MA/PD capitation, YoY (Apr-1-2026 $45,572M vs Apr-1-2025 $41,569M = +9.6%; Jul-31-2026 $48,180M for August); emit per basket ticker with exposure weight; signal = tanh(z/2)"
+  pipeline_fit: "gov_outlays(level='federal', jurisdiction='US', agency=<category>, vendor_name=NULL, ticker=NULL, period=<record_date>, amount=<today $M>, source='dts'); basket-mapped signal -> security_sentiment"
+  ladder_fit: none
+  scores: {lead: 2, uniqueness: 3, materiality: 2, cleanliness: 2, build_cost: 5}
+  composite: 21
+  tier: P1
+  validation: "lead-lag: category FYTD YoY at each fiscal-quarter end vs next-quarter aggregate revenue growth of the exposure basket (XBRL companyfacts Revenues), FY2006-FY2025 (~75 quarters per category); pass if Spearman rho > 0.3 for DoD-misc -> defense primes and Medicaid grants -> MCOs. Event study: none (daily, no discrete release)."
+  verified: "yes 2026-09-11"
+  caveats: "aggregate only - no vendor; the Oct-2023 category re-cut breaks continuity (map legacy names); FYTD resets Oct 1 (compare same fiscal day); calendar effects (first business day, holidays shift payment days -> rolling sums); 'misc' lines mix vendor payments with grants and other; curl needs -g because of the bracketed page[size] parameter."
+
+- id: mts_table5_outlays
+  name: "Monthly Treasury Statement - Table 5 outlays by agency, bureau and appropriation-title group"
+  provider: "U.S. Treasury, Bureau of the Fiscal Service (Fiscal Data API)"
+  endpoint: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/mts/mts_table_5?filter=record_date:eq:2026-07-31&page[size]=1000 (curl -g; 804 rows per month; hierarchy via classification_id / parent_id; fields current_month_net_outly_amt, current_fytd_net_outly_amt, prior_fytd_net_outly_amt, current_month_gross_outly_amt, line_code_nbr, sequence_level_nbr) ; one line over time: ...mts_table_5?filter=line_code_nbr:eq:2110&sort=-record_date"
+  access: "free"  # no key
+  cadence: "monthly, 8th business day of the following month (July 2026 statement in the API by mid-August)"
+  history: "API ~FY2015 -> present (109,352 rows = ~136 months x 804 lines); PDF archive back decades"
+  measures: "net and gross outlays for the current month, FYTD and prior FYTD per line, e.g. Department of Defense-Military Programs > Procurement > Department of the Navy (line 2110); CMS lines (Grants to States for Medicaid 2788, HI benefit payments 2794, SMI benefit payments 2800); VA Veterans Health Administration > Medical Services (4206)"
+  mechanisms: [outlay]
+  levels: [federal]
+  lead_thesis: "monthly appropriation-title outlays by service/bureau tell you whether chapter-01 authorizations are turning into cash (Navy procurement FYTD +10.0% YoY through Jul-2026: $61.29B vs $55.70B) two to three months before the primes report; Treasury supplies prior-FYTD on every row, so no vintage math"
+  lead_time: "0 vs award; 1-3 months vs the recipient's quarterly report"
+  tickers: []  # baskets: Navy procurement HII/GD (ships), LMT/NOC/RTX (aircraft, missiles); AF procurement LMT/NOC/BA; RDT&E NOC/LMT/KTOS/MRCY; Medicaid grants CNC/MOH/ELV; VA Medical Services UNH (Optum) / suppliers
+  mapping: "sector -> pure-plays via 10-K segment mix; a line -> program -> incumbent table (chapter 00) refines Navy procurement to shipbuilders vs aircraft"
+  materiality_basis: "Navy procurement +$5.6B FYTD YoY; HII (cap $11.24B, ~$11.5B revenue, ~2/3 Navy) takes roughly 15% of Navy procurement outlays, so a 10% swing = ~$0.9B = 8% of cap; the same swing at GD ($94.6B) is < 1% -> materiality 2 (3 for HII-sized names). Jul-2026 FYTD YoY on other lines: AF procurement $49.59B vs $45.61B (+8.7%); Army procurement $24.55B vs $22.50B (+9.1%); Navy RDT&E +7.9%; AF RDT&E +8.9%; Army O&M -4.7%; VA Medical Services $75.00B vs $77.78B (-3.6%); Medicaid grants +8.1%; HI benefits +11.2%; SMI benefits +13.7%"
+  signal_sketch: "per line l: YoY_fytd = current_fytd / prior_fytd - 1 (both on the row); month YoY = current_month vs the same month prior FY (previous year's row); z vs the line's trailing-5y history; map to basket weights; signal = tanh(z/2) dated on the MTS release day"
+  pipeline_fit: "gov_outlays(level='federal', jurisdiction='US', agency='DoD/Procurement/Navy', vendor_name=NULL, ticker=NULL, period='2026-07', amount=5.80e9, source='mts_t5')"
+  ladder_fit: none
+  scores: {lead: 2, uniqueness: 3, materiality: 2, cleanliness: 2, build_cost: 5}
+  composite: 21
+  tier: P1
+  validation: "lead-lag: line FYTD YoY at each quarter end vs next-quarter segment revenue growth (XBRL segment members where tagged, else total revenue) for HII / GD / LMT / NOC (Navy and AF procurement) and CNC / MOH (Medicaid grants), FY2015-FY2025 (~40 quarters); pass rho > 0.3. Event study: CAR(-5,+20) around the MTS release day for the defense basket split by procurement-outlay surprise vs trend - a null here is informative (crowded)."
+  verified: "yes 2026-09-11"
+  caveats: "bureau x appropriation-title granularity only (no 'Shipbuilding and Conversion' sub-account in Table 5 - that lives in the MTS PDF / Combined Statement); classification_desc repeats ('Department of the Navy' under each title) -> walk parent_id; header rows carry the string 'null'; 8-business-day lag; September (FY-end) carries adjustments."
+
+- id: cms_dialysis_medicare_patients
+  name: "CMS Medicare Dialysis Facilities (facility x chain x year Medicare patient counts) + Medicare Monthly Enrollment ESRD beneficiary counts"
+  provider: "Centers for Medicare & Medicaid Services (data.cms.gov)"
+  endpoint: "facilities https://data.cms.gov/data-api/v1/dataset/f8610e87-ba25-43a3-a49e-927dbc8701ae/data?size=3000&keyword=DAVITA (CCN, Provider_Name, Chain, Ownership_Type, Modality, Measure, Measure_ID e.g. allmcpaty{1..4}_f = 'Number of Medicare dialysis patients' 2021-2024, Measure_Score) ; monthly ESRD: https://data.cms.gov/data-api/v1/dataset/d7fabe1e-d19b-4333-9eff-e80e0643f2fd/data?size=40&filter[BENE_GEO_LVL]=National&filter[YEAR]=2026 (AGED_ESRD_BENES, DSBLD_ESRD_AND_ESRD_ONLY_BENES, MA_AND_OTH_BENES; curl -g)"
+  access: "free"  # no key
+  cadence: "facility file annual (modified 2026-01-27; measure years 2021-2024); monthly enrollment ~3 months after the month (May 2026 posted 2026-08-24)"
+  history: "facilities 2009 ->; monthly enrollment 2013 ->"
+  measures: "Medicare dialysis patients per facility per year with Chain (DAVITA, FRESENIUS, INDEPENDENT, ...); national / state / county monthly Medicare beneficiaries incl. ESRD splits and MA share"
+  mechanisms: [outlay]
+  levels: [federal]
+  lead_thesis: "DVA treatment volume tracks patient census; chain-level Medicare patient counts (annual) give the DaVita share of the ESRD population; monthly ESRD beneficiary counts would be the volume nowcast, but recent months are systematically understated (ESRD entitlement backfill), so only vintage-corrected YoY is usable"
+  lead_time: "none (annual) / 0-1 month (monthly, after revision)"
+  tickers: [DVA, FMS]
+  mapping: "Chain column -> ticker (DAVITA -> DVA, FRESENIUS -> FMS); monthly ESRD -> sector (DVA ~37% US share)"
+  materiality_basis: "DVA cap $13.35B; FY2025 revenue ~$13.3B (Q2-2026 $3.55B per XBRL); Medicare FFS is ~30% of revenue but ~60% of treatments; a 2% volume miss = ~$260M revenue = 2% of cap -> materiality 2"
+  signal_sketch: "annual: DaVita Medicare patients YoY vs national ESRD patients YoY -> share drift (+/-1 on share gain / loss); monthly: ESRD beneficiaries YoY computed only on rows >= 6 months old (backfill) - a volume regime flag, not a monthly nowcast"
+  pipeline_fit: "commodity_series-style panel (source='cms_esrd', series_id='national_esrd' | chain, value=patients)"
+  ladder_fit: none
+  scores: {lead: 1, uniqueness: 3, materiality: 2, cleanliness: 5, build_cost: 4}
+  composite: 21
+  tier: P1
+  validation: "lead-lag: vintage-corrected national ESRD beneficiary YoY (quarter average) vs DVA next-quarter US treatment growth (10-Q KPI) 2014-2025 (~45 quarters); pass rho > 0.4; if the backfill cannot be corrected the series fails (Jan -> May 2026 aged-ESRD 334,759 -> 312,534 is the artifact, not a trend)."
+  verified: "yes 2026-09-11"
+  caveats: "monthly ESRD counts are revised upward for 6+ months (entitlement lag) -> never use the latest vintage raw; the facility file is quality-measure-shaped (long format, one row per measure); no dollar payments per facility (HCRIS renal cost reports exist, annual, not fetched here); DVA revenue is commercial-mix driven, not Medicare volume."
+
+- id: dod_contract_announcements_confirmation
+  name: "DoD (Dept of War) daily contract announcements - realized-award confirmation for chapters 01-02"
+  provider: "U.S. Department of War (formerly Defense), OSD Public Affairs"
+  endpoint: "RSS https://www.defense.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=400&Site=945&max=10 (feed title 'Contracts - U.S. Dept. of War'; items 'Contracts for Sept. 10, 2026' at https://www.war.gov/News/Contracts/Contract/Article/4596373/contracts-for-sept-10-2026/) ; index https://www.war.gov/News/Contracts/"
+  access: "free"
+  cadence: "each business day ~17:00 ET (awards >= $7.5M)"
+  history: "1994 -> present (site archive)"
+  measures: "awardee, city, amount (ceiling), contract type / number, description, completion date, funding FY / appropriation, funds obligated at time of award, contracting activity"
+  mechanisms: [award, outlay]
+  levels: [federal]
+  lead_thesis: "confirmation only in this chapter: (a) does a chapter-01 budget line / chapter-02 pipeline item become an announced award (hit rate, latency); (b) 'funds obligated at time of award' vs ceiling seeds the obligated-not-outlaid balance the outlay records then track; (c) the same award reaches USAspending / FPDS ~90 days later - the announcement is the earliest public obligation date"
+  lead_time: "0 (award day); ~90 days ahead of USAspending FPDS for DoD"
+  tickers: []  # chapter 02 maps awardees; here only a join key
+  mapping: "named awardee -> resolve (chapter 00)"
+  materiality_basis: "as chapter 02; for confirmation the number that matters is funds obligated at award (often 5-20% of ceiling)"
+  signal_sketch: "no new signal; join announcement (awardee, contract number, ceiling, obligated) <-> USAspending PIID -> later File C outlays; emit confirmation fields: gov_pipeline.confirmed_at, award.obligated_at_award / ceiling"
+  pipeline_fit: "gov_pipeline stage='award' rows gain confirmed_at; gov_outlays joins on award id"
+  ladder_fit: "none (chapter 02 decides the award-side ladder fit)"
+  scores: {lead: 1, uniqueness: 1, materiality: 3, cleanliness: 5, build_cost: 4}
+  composite: 19
+  tier: P2
+  validation: "hit-rate / latency table: share of chapter-02 pipeline items (by est_award_date) that appear as announcements within +/-60 days; obligated-at-award vs first-year File C outlays (does cash follow the announcement within two quarters?)"
+  verified: "yes 2026-09-11 (RSS items for Sept 8-10, 2026)"
+  caveats: "domain rebranded to war.gov (the defense.gov RSS still serves); prose, not structured -> regex parsing; >= $7.5M only; multiple-award IDIQ announcements list many awardees under one shared ceiling; the DoD FPDS 90-day lag makes USAspending confirmation late."
+
+- id: gsa_smartpay_stats
+  name: "GSA SmartPay program statistics (purchase / travel / fleet card spend by agency, monthly panel)"
+  provider: "U.S. General Services Administration"
+  endpoint: "https://smartpay.gsa.gov/about/statistics/ -> https://smartpay.gsa.gov/files/StatsTool_FY26MAR.xlsx (23 sheets incl. 'Spend Data By Program', 'Transaction Data By Program', 'Cardholder Data By Program', 'Bank Data by Year'; columns Group, FiscalYear, CalendarYear, CalendarMonth, Agency, Bank, Cards, Spend, Transactions, ProgramId) ; refund report https://smartpay.gsa.gov/files/refund-report.xlsx"
+  access: "free"
+  cadence: "quarterly-ish refresh of a monthly panel (latest FY26 through Mar 2026 -> ~5-month lag)"
+  history: "FY2009 -> present"
+  measures: "card spend $, transactions, cardholders by agency x program (purchase, travel, fleet, integrated) x issuing bank (JPMC, Citi, US Bank)"
+  mechanisms: [outlay]
+  levels: [federal]
+  lead_thesis: "micro-purchase (< $10k) spend is the tail of federal buying that never reaches FPDS; agency-level card spend YoY proxies small-ticket demand (supplies, IT peripherals, travel) - no merchant dimension, so only a sector overlay"
+  lead_time: "none (5-month lag)"
+  tickers: []  # issuing banks JPM / C / USB earn interchange (< 0.5% of revenue); travel: airlines / hotels tiny share
+  mapping: "sector -> pure-plays (weak)"
+  materiality_basis: "~$40B/yr total federal card spend across all agencies; no vendor cut -> < 0.1% of any listed recipient's cap attributable -> materiality 1"
+  signal_sketch: "agency x program monthly spend YoY z-score -> overlay only"
+  pipeline_fit: "commodity_series-style panel (source='gsa_smartpay', series_id=agency|program)"
+  ladder_fit: none
+  scores: {lead: 1, uniqueness: 4, materiality: 1, cleanliness: 1, build_cost: 4}
+  composite: 17
+  tier: P2
+  validation: "none worth running; at most travel-card spend YoY vs airline government-segment commentary (qualitative)"
+  verified: "yes 2026-09-11 (xlsx downloaded, 23 sheets, column headers read)"
+  caveats: "no merchant / vendor detail; purchase-card actions > $10k are already in FPDS / USAspending; xlsx layout changes between releases; 5-month lag."

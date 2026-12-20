@@ -1,0 +1,449 @@
+# Trading agent configuration. Tune freely — code reads these at runtime.
+# dry_run can also be overridden by the DRY_RUN env var (env wins).
+dry_run: true
+
+# Read-only data-inspection CLI (`python -m src.inspect`). `alias` is the short
+# command name the `chk alias` subcommand prints/installs into your shell rc.
+inspect:
+  alias: chk
+
+data:
+  cache_dir: data/cache
+  # Default lookback for data pulls (days). Per-signal overrides under scoring.
+  lookback_days: 90
+
+scoring:
+  # Relative weight of each signal in the composite score. Set 0 to disable.
+  # A scorer with weight 0 is NOT built and its datasets are NOT pulled, so
+  # disabled signals never hit the API (no calls to plan-gated endpoints).
+  #
+  # Datasets this subscription can query: congress, gov, lobbying, offexchange.
+  # Plan-gated (403) / unavailable: insiders, wsb, wikipedia, allpatents — their
+  # scorers stay registered but are held at weight 0. Re-enable by giving them a
+  # weight once the subscription includes them; the run will warn if a weighted
+  # signal still can't be fetched.
+  weights:
+    # INTERIM (T2 study, data/research/iter*.md): following disclosed congress
+    # trades showed NO edge (mildly negative IC, lost vs SPY in/out of sample), so
+    # congress BUYS are held at 0 for the paper-first go-live. Re-enable only if
+    # the daily forward-eval earns it. Committee-tagging below is moot at weight 0.
+    congress: 0.0
+    gov: 0.5
+    offexchange: 0.5   # off-exchange short volume (contrarian) — queryable
+    insiders: 0.0      # plan-gated (403) — set > 0 to re-enable when available
+    attention: 0.0     # wsb + wikipedia, both gated — set > 0 to re-enable
+    scotus: 0.0        # SCOTUS litigation events — NEW, weight 0 until validated
+    legislation: 0.0   # bill-vote -> sector tilt — NEW, noisy, weight 0 until validated
+    gov_calendar: 0.0  # NEW Stage-1 funnel (Congress.gov meetings) — weight 0 until forward-validated
+  # Minimum number of signals that must contribute before a ticker's composite
+  # counts (cross-confirmation). Below the floor the composite is 0 — run 23
+  # showed every top rank was a lone tanh-saturated signal (HOLX gov-only 1.0,
+  # then six offexchange-only 0.99 microcaps). NOTE: with only one non-zero
+  # weight configured, 2 here means NOTHING can score — that is deliberate
+  # (one unvalidated signal alone should not trade), but lower it to 1 if you
+  # want single-signal rankings visible while researching.
+  min_signals: 2
+  # Per-signal lookback window in days.
+  lookback_days:
+    congress: 90
+    gov: 180
+    offexchange: 30
+    insiders: 90
+    attention: 30
+    scotus: 180        # SCOTUS decides slowly; keep a wide window
+    legislation: 90
+    gov_calendar: 21   # forward calendar — meetings cluster near-term; short window
+  # Committee-tagging enriches the EXISTING congress signal (no separate weight):
+  # a member's trade counts more when they sit on a committee whose jurisdiction
+  # covers that stock's sector (informed-trading hypothesis). Folds a multiplier
+  # into the trade's dollar magnitude; the congress scorer itself is unchanged.
+  congress_committee_tagging: true
+  committee_relevance_multiplier: 2.5   # x-boost for an on-committee trade
+
+# External signal sources beyond Quiver (Congress.gov + CourtListener + SEC EDGAR).
+# All read-only public GETs. Each source is daily-cached to parquet like Quiver.
+external:
+  cache_dir: data/cache          # shares Quiver's daily parquet cache dir
+  fuzzy_match_threshold: 88      # 0-100; min rapidfuzz score to accept a name->ticker hit
+  courtlistener:
+    sweep_days: 120              # how far back the daily SCOTUS cluster sweep reaches
+    max_pages: 5                 # hard cap on paginated cluster requests (125/day limit)
+    # Disposition (win/loss) text lives in the opinion body, fetched only for
+    # clusters whose parties resolve to a public ticker (rare). Throttle + cap
+    # those per-opinion GETs to stay under the rate limit.
+    fetch_delay: 13              # seconds between opinion-text fetches (~5 req/min)
+    max_opinion_fetches: 20      # hard cap on opinion fetches per daily sweep
+  # Keys are name FRAGMENTS substring-matched (case-insensitive) against full
+  # committee names from congress-legislators (e.g. "House Committee on Financial
+  # Services — Capital Markets"); procedural committees (Rules, Ethics, Budget,
+  # House Administration, Oversight, Joint committees) are deliberately unmapped.
+  # Note "Senate Committee on Finance" is deliberately long so it can't collide
+  # with "Financial Services".
+  committee_sectors:
+    Financial Services: [financial, bank, insurance, real estate]
+    Energy and Commerce: [energy, utilities, healthcare, technology, communication, consumer]
+    Armed Services: [defense, industrial, aerospace]
+    "Health, Education, Labor, and Pensions": [healthcare, pharmaceutical, biotech]
+    Agriculture: [consumer staples, agriculture, food]
+    Transportation and Infrastructure: [industrial, transportation, materials]
+    "Science, Space, and Technology": [technology, communication, aerospace]
+    "Banking, Housing, and Urban Affairs": [financial, bank, real estate]
+    Energy and Natural Resources: [energy, utilities, materials]
+    Ways and Means: [financial, insurance, healthcare, consumer]
+    Senate Committee on Finance: [financial, insurance, healthcare, consumer]
+    Judiciary: [technology, communication, pharmaceutical]
+    Appropriations: [defense, aerospace, healthcare, industrial]
+    "Commerce, Science, and Transportation": [technology, communication, transportation, consumer]
+    Foreign Affairs: [defense, aerospace, energy]
+    Foreign Relations: [defense, aerospace, energy]
+    Homeland Security: [defense, industrial, technology]
+    Natural Resources: [energy, materials, utilities]
+    Environment and Public Works: [energy, utilities, materials, industrial]
+    Veterans: [healthcare, pharmaceutical]
+    Intelligence: [defense, technology, communication]
+    Small Business: [consumer, financial]
+    Aging: [healthcare, pharmaceutical]
+    Education and Workforce: [consumer]
+  # Bill policyArea (Congress.gov) -> sector keywords + a default sign for the tilt
+  # applied to tickers in that sector when a bill in the area advances.
+  policy_sectors:
+    Health:        {sectors: [healthcare, pharmaceutical, biotech], sign: 1}
+    Energy:        {sectors: [energy, utilities], sign: 1}
+    "Armed Forces and National Security": {sectors: [defense, industrial, aerospace], sign: 1}
+    "Finance and Financial Sector": {sectors: [financial, bank, insurance], sign: 1}
+    "Science, Technology, Communications": {sectors: [technology, communication], sign: 1}
+    Transportation and Public Works: {sectors: [industrial, transportation], sign: 1}
+
+strategy:
+  top_n: 10            # max buy candidates considered per run
+  buy_threshold: 0.30  # composite must exceed this to buy
+  exit_threshold: -0.10  # sell a held name if composite falls below this
+  # Exit engine (src/strategy/exits.py). Flat stop_loss_pct/take_profit_pct
+  # keys (e.g. set via the API tune endpoint) still override this block.
+  exits:
+    stop_loss_pct: 0.15          # hard stop vs avg cost -> full exit
+    trailing_stop_pct: 0.10      # drop from high-water mark -> full exit
+    trailing_arm_gain_pct: 0.10  # trailing arms only after this gain vs avg
+    tp_tiers:                    # scale-out take-profit (one tier per run)
+      - {gain: 0.20, sell_frac: 0.5}
+      - {gain: 0.40, sell_frac: 1.0}
+    max_holding_days: 45         # calendar-days age limit -> full exit
+    signal_loss_runs: 10         # consecutive unscored daily runs -> full exit
+  # Action studies (research ladder): how a study's positions become proposals.
+  studies:
+    max_positions_per_study: 3   # keep the highest-conviction N
+    min_conviction: 0.4          # calibrated probability floor; below = dropped
+    default_horizon_days: 20     # used when a study omits a horizon
+
+risk:
+  # HARD limits — enforced on every order before execution.
+  max_position_usd: 50      # max $ per single ticker position
+  max_portfolio_pct: 0.10   # max fraction of portfolio value in one ticker
+  max_daily_spend_usd: 200  # max total $ bought per day
+  max_trades_per_day: 5
+  max_open_positions: 15
+  min_price: 5.0            # skip stocks below this price (penny-stock filter)
+  allowlist: []             # if non-empty, ONLY these tickers may be traded
+  blocklist: []             # never trade these tickers
+  # Vehicles a study may use to express a SHORT view via the equity path
+  # (Robinhood has no equity shorting). 1x inverse ETFs only; edit deliberately.
+  inverse_etfs: [SH, PSQ, DOG, RWM, EUM, EFZ, TBF, SEF, REK, DDG]
+  # Long puts (a study's single-name SHORT view). A contract costs premium x 100,
+  # so at the default $50 cap most puts are rejected ("0 contracts") and the
+  # bearish side rides inverse ETFs — raise max_premium_usd deliberately.
+  options:
+    max_premium_usd: 50          # = max_position_usd on purpose (no silent widening)
+    max_daily_premium_usd: 100
+    min_dte: 30                  # first expiry at least this far out
+    moneyness: 0.97              # strike ~3% below spot
+    max_spread_pct: 0.25         # (ask - bid) / ask; bid must be > 0
+    exit: {loss_pct: 0.50, gain_pct: 1.00, min_dte_close: 5}   # risk_check closes on these
+
+execution:
+  order_type: market        # market | limit
+  limit_slippage_pct: 0.01  # for limit orders: buy at price*(1+slip), sell at price*(1-slip)
+  kill_file: KILL           # presence of this file aborts all trading
+  # Robinhood access is via the official agent MCP server (OAuth, not robin_stocks).
+  mcp_url: https://agent.robinhood.com/mcp/trading
+  # token_dir: ~/.config/stockmarket/rh_mcp — cached OAuth client + tokens.
+  # Unset on purpose: the code resolves the canonical shared dir (one grant
+  # per machine, shared across worktrees); set only to override deliberately.
+  oauth_redirect_port: 8765 # localhost port for the one-time browser auth callback
+  market_hours: regular_hours
+  skip_non_trading_days: true  # scheduled runs no-op on weekends/US market holidays
+                               # (override for a manual run with FORCE_RUN=1)
+
+# Paper-first go-live (T2 finding: no signal has proven edge yet). Each daily run
+# snapshots the scored universe's closes point-in-time and rebalances a SHADOW
+# portfolio toward the funnel's candidates, marking it vs SPY. The accruing
+# forward record (src/research/forward_eval.py) is what gates real money — no
+# capital is risked until a signal earns its weight forward.
+paper:
+  enabled: true
+  capital: 10000           # starting paper capital (USD); per-name sleeve = capital / strategy.top_n
+
+storage:
+  db_path: data/agent.sqlite
+
+# Reference dataset (src/dataset/) — the relational knowledge base anchored on
+# Congress members + securities + principals. Built by loaders that emit staging
+# parquet, then merged into reference.sqlite. Read-only ingestion; never trades.
+dataset:
+  reference_db_path: data/reference.sqlite
+  staging_dir: data/staging
+  raw_cache_dir: data/cache        # shares Quiver's daily parquet cache
+  price_history_span: 5y           # RH historicals span: day|week|month|3month|year|5year|all-equivalent
+  user_agent: stockMarket-agent/1.0 (user@example.com)
+  # Index-constituent lists (static, no key). Used to flag in_sp500 etc.
+  index_lists:
+    sp500: https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv
+    nasdaq100: https://raw.githubusercontent.com/rreichel3/US-Stock-Symbols/main/nasdaq/nasdaq_tickers.json
+    dow: https://raw.githubusercontent.com/datasets/dow-jones-30/main/data/constituents.csv
+  # T4 insider-trading study (SEC Form 3/4/5 open-market purchases/sales).
+  insider_form345:
+    start_quarter: "2021q3"     # T4 study window opens 2021-07 (spec §4)
+  # OGE 'President and Vice President Index' scrape (oge_disclosures loader).
+  # One GET/day; Lotus Notes HTML — parser is defensive, breakage -> status
+  # error/partial (Health tab tripwire). Filing EVENTS only, no PDF parsing.
+  oge_disclosures:
+    index_url: "https://extapps2.oge.gov/201/Presiden.nsf/President%20and%20Vice%20President%20Index?OpenView&Count=400"
+    people:
+      - {match: "Trump, Donald J", principal_id: trump, person: "Donald J. Trump"}
+  # SEC EDGAR reporting-owner polling (sec_person_filings loader). CIKs are the
+  # PERSON's reporting-owner CIK, not an issuer CIK. Verified 2026-07:
+  # Don Jr. 0002016181 (DJT/PSQH/PEW/CLBR Section 16 filer), Eric 0002057754
+  # (13D/G only — he files NO Form 3/4/5; zero insider_trades rows is correct).
+  sec_persons:
+    trump_jr:   {name: "Donald Trump Jr.", cik: "0002016181", principal_id: trump_jr}
+    eric_trump: {name: "Eric Trump",       cik: "0002057754", principal_id: eric_trump}
+  # Price-universe extras always unioned into the SEC seed (prices.py), even if
+  # that seed fetch fails — sector ETFs used as T4 study benchmarks.
+  prices:
+    extra_tickers: [XLK, XLV, XLF, XLE, XLY, XLP, XLI, XLB, XLU, XLRE, XLC]
+  # Per-source pacing/caps. Loaders self-throttle to stay under provider limits.
+  rate_limits:
+    congress_gov:  {sleep_seconds: 0.8,  max_calls_per_run: 600}   # 5000/hr
+    quiver_hist:   {sleep_seconds: 0.5,  max_calls_per_run: 400, daily_cap: 2000}  # per-ticker history (traded subset only)
+    rh_historicals: {sleep_seconds: 0.3, max_calls_per_run: 2000, daily_cap: 20000}
+    wikidata:      {sleep_seconds: 1.0,  max_calls_per_run: 600}
+    bluesky:       {sleep_seconds: 0.5,  max_calls_per_run: 400}   # free public AppView (no key)
+    bluesky_search: {sleep_seconds: 0.4, max_calls_per_run: 600}   # free public AppView searchActors (~535 members/run)
+    govinfo:       {sleep_seconds: 1.0,  max_calls_per_run: 50}    # GovInfo BILLSTATUS bulk ZIPs (no key)
+    fec:           {sleep_seconds: 3.7,  max_calls_per_run: 900}   # api.open.fec.gov (free api.data.gov key, 1000/hr)
+    insider_form345: {sleep_seconds: 1.0, max_calls_per_run: 40}   # ~20 quarterly ZIPs/run; SEC fair-use
+    # Supply-chain loaders (Round 2)
+    fred:                {sleep_seconds: 0.5, max_calls_per_run: 120}  # FRED API (free key, 120/min)
+    census_imports:      {sleep_seconds: 0.5, max_calls_per_run: 200}  # Census intltrade (free key)
+    openfda_enforcement: {sleep_seconds: 0.3, max_calls_per_run: 60}   # openFDA (no key)
+    fda_drug_shortages:  {sleep_seconds: 0.3, max_calls_per_run: 30}   # openFDA drug/shortages (no key)
+    cbp_uflpa:           {sleep_seconds: 1.0, max_calls_per_run: 20}   # CBP UFLPA stats page (brittle scrape)
+    # Trump-family filing trackers
+    oge_disclosures:     {sleep_seconds: 1.0, max_calls_per_run: 5}    # 1 index GET/day
+    sec_person_filings:  {sleep_seconds: 0.5, max_calls_per_run: 60}   # SEC fair-use ~10 req/s; UA needs contact email
+  # "Sphere of interaction" graph (cosponsors/bluesky/contacts loaders). Bounded to
+  # the top-N most-FREQUENT congressional traders — the bet is that the people they
+  # interact with leak info EARLIER than the (delayed) disclosed-trade signal.
+  network:
+    top_traders_n: 20                  # how many of the most-active traders to profile
+    cosponsor_lookback_days: 730       # keep only co-sponsorship edges within this window
+    # Co-sponsorship comes from GovInfo BILLSTATUS bulk ZIPs (no key/limit). One ZIP
+    # per (congress, bill-type); add 118 / more types for deeper history (heavier
+    # download). 119 = current congress, ~within the 730-day window.
+    cosponsor_congresses: [119]
+    cosponsor_bill_types: [hr, s, hjres, sjres]  # +hres,sres,hconres,sconres for resolutions
+    social_lookback_days: 365          # Bluesky feed window
+    bluesky_max_pages_per_member: 5    # 100 posts/page; hard cap per member per run
+    # The congress-legislators feed carries NO Bluesky handles, so seed the top-20
+    # here by hand (bioguide_id: handle). Confirm each account is the real member.
+    # NOTE 2026-07: no real Bluesky accounts exist for Trump Jr./Eric Trump
+    # (searchActors returns parody only — do not add). If one ever appears, a
+    # synthetic id here (e.g. P_TRUMPJR: handle) surfaces in the Stream tab
+    # with no code change (member_posts has no FK; /api/posts LEFT JOINs).
+    bluesky_handles: {}                # e.g. {P000197: pelosi.bsky.social}
+    bluesky_resolve:                   # auto-discovery of member Bluesky handles
+      name_match_min: 88               # Tier-B display-name similarity floor (0-100)
+  # FEC candidate-committee totals (fec_donations loader; needs FEC_API_KEY).
+  # cycles: [] pulls all cycles; name specific ones (e.g. [2024, 2026]) to trim.
+  fec:
+    cycles: []
+  # Corruption-score rebuild (src/analytics/corruption.py -> trade_returns +
+  # member_scores, re-derived on every merge). A suspicion HEURISTIC, not an
+  # accusation: directed excess return vs the benchmark on disclosed trades
+  # (range midpoints, close-to-close) blended with FEC committee receipts.
+  corruption:
+    horizons: {30: 0.5, 90: 0.5}       # horizon days -> blend weight (table columns fixed at 30/90)
+    benchmark_ticker: SPY
+    entry_max_gap_days: 7              # txn_date -> first price row tolerance
+    min_window_frac: 0.5               # leg mature iff window >= frac * horizon
+    default_amount_mid: 8000           # midpoint when the disclosure range is missing
+    shrink_k: 5                        # low-activity shrink: raw * n/(n+k)
+    weights: {trading: 0.7, donation: 0.3}
+  # Static principals (executive). Trades/mentions come from Quiver; family +
+  # cabinet are curated here (no clean free API), filling principal_associates.
+  principals:
+    trump:
+      name: Donald J. Trump
+      role: president
+      social:
+        truthsocial: realDonaldTrump
+        twitter: realDonaldTrump
+      associates:
+        - {relation: family, name: Melania Trump, role: spouse}
+        - {relation: family, name: Donald Trump Jr., role: child}
+        - {relation: family, name: Ivanka Trump, role: child}
+        - {relation: family, name: Eric Trump, role: child}
+    # Sons promoted to first-class principals (2026-07): tracked entities for
+    # the oge_disclosures/sec_person_filings loaders + Family tab. They remain
+    # in trump's associates above (that's the family edge). Socials are where
+    # they actually post — NEITHER has a real Bluesky account (parody only).
+    trump_jr:
+      name: Donald Trump Jr.
+      role: family (son of president)
+      social: {truthsocial: DonaldJTrumpJr, twitter: DonaldJTrumpJr}
+    eric_trump:
+      name: Eric Trump
+      role: family (son of president)
+      social: {truthsocial: EricTrump, twitter: EricTrump}
+
+# Nightly autopull (src/dataset/autopull.py; launchd example in scripts/).
+# Cadences in days; defaults live in autopull.DEFAULT_CADENCE_DAYS — list a
+# loader here only to override (null disables it). bluesky_resolve is
+# deliberately manual (handle curation).
+schedule:
+  prices_daily_span: 10d   # nightly price top-up; monthly full backfill uses dataset.price_history_span
+  cadence_days: {}         # e.g. {fec_donations: 45, cbp_uflpa: null}
+
+# Conductor daemon (src/conductor/): the single scheduler that replaced the
+# calendar-driven agent (12:00 PT) + autopull (21:30) launchd jobs. Plans each
+# day from job-duration history (agent.sqlite job_runs) + the autopull due-set
+# + the market calendar, so the pre-market start T varies with what is due.
+conductor:
+  enabled: true
+  local_tz: America/Los_Angeles
+  premarket_safety_factor: 1.3      # T = factor * sum(EMA job durations) + pad
+  premarket_pad_min: 10
+  premarket_earliest_local: "03:00" # never start collection before this local time
+  fallback_duration_s: 3420         # unknown job cost = the observed 57-min heavy night
+  job_timeout_min: 180              # watchdog: a job still running after this is abandoned
+  job_timeouts_min: {weekend_heavy: 480}   # per-job overrides (forced full-history loaders)
+  cycle_after_open_min: 5           # trading cycle at 09:35 ET
+  risk_check_interval_min: 15       # intraday exit checks 09:45..15:45 ET
+  post_close_min: 15                # price snapshot / paper mark at 16:15 ET
+  holiday_collect_local: "06:00"    # weekday market holiday: collection only
+  weekend:
+    start_local: "06:00"
+    heavy_day: sat                  # forced heavy loaders + merge
+    eval_day: sun                   # merge + scores + forward-eval report
+    heavy_loaders: [prices_full, insider_form345, cosponsors, contacts, fec_donations,
+                    fred_series, census_imports, openfda_enforcement,
+                    fda_drug_shortages, cbp_uflpa]
+
+# Watchers (src/watch/): continuous news/social monitoring the conductor ticks
+# every minute. Hits land in agent.sqlite `events` (deduplicated, triaged 1-5)
+# for the research ladder. Feeds verified live 2026-09-07 (CNN + WSJ RSS are
+# stale/dead and deliberately absent; CNBC needs the browser UA).
+watch:
+  enabled: true
+  rss_interval_min: 5
+  gdelt_interval_min: 15          # GDELT asks for <= 1 request / 5 s; 429s are tolerated
+  velocity_window_min: 30         # same story across >= velocity_min sources -> level 2
+  user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+  rss_feeds:
+    cnbc_top: https://www.cnbc.com/id/100003114/device/rss/rss.html
+    cnbc_politics: https://www.cnbc.com/id/10000113/device/rss/rss.html
+    fox_business: https://moxie.foxbusiness.com/google-publisher/latest.xml
+    fox_politics: https://moxie.foxnews.com/google-publisher/politics.xml
+    nbc_business: https://feeds.nbcnews.com/nbcnews/public/business
+    nbc_politics: https://feeds.nbcnews.com/nbcnews/public/politics
+    cbs_moneywatch: https://www.cbsnews.com/latest/rss/moneywatch
+    abc_business: https://abcnews.go.com/abcnews/moneyheadlines
+    marketwatch_top: https://feeds.content.dowjones.io/public/rss/mw_topstories
+    politico_top: https://rss.politico.com/politics-news.xml
+    thehill: https://thehill.com/feed/
+    google_news_gov: "https://news.google.com/rss/search?q=(tariff+OR+sanctions+OR+%22executive+order%22+OR+recall+OR+indictment+OR+%22supply+chain%22+OR+%22export+controls%22)+when:1h&hl=en-US&gl=US&ceid=US:en"
+  gdelt_terms: [tariff, sanctions, "executive order", recall, indictment, "supply chain",
+                strike, outage, subpoena, "export controls"]
+  bluesky:
+    enabled: true
+    endpoint: wss://jetstream.us-east.bsky.network/subscribe
+    # Domain-verified outlet handles (resolved once via resolveHandle, cached in
+    # dids_cache). ft.com has no Bluesky account.
+    handles: [bloomberg.com, reuters.com, wsj.com, cnbc.com, apnews.com, nytimes.com,
+              washingtonpost.com, axios.com, politico.com, semafor.com, theinformation.com]
+    member_handles_file: data/bluesky_handles.json   # tracked Congress members (bluesky_resolve)
+    dids_cache: data/watch_dids.json
+    cursor_file: data/jetstream.cursor
+  level_rules:
+    velocity_min: 3
+    gov_keywords: [tariff, tariffs, sanction, sanctions, "executive order", indictment, indicted,
+                   subpoena, recall, "export control", "export controls", antitrust,
+                   "consent decree", FDA, DOJ, FTC, FERC, SEC, CFIUS, "Commerce Department",
+                   Treasury, "price cap", embargo, "trade deal", "rate cut", "rate hike"]
+    gov_actors: [White House, President, Senate, House, Congress, Senator, Secretary, Governor,
+                 "Department of", Administration, regulator, regulators, Commission, Fed,
+                 "Federal Reserve", Pentagon, EPA, USTR]
+    official_patterns: ["\\bSen(ator|\\.)\\s+[A-Z][a-z]+", "\\bRep(resentative|\\.)\\s+[A-Z][a-z]+",
+                        "\\bSecretary\\s+[A-Z][a-z]+", "\\bGovernor\\s+[A-Z][a-z]+",
+                        "\\bChair(man|woman)?\\s+[A-Z][a-z]+"]
+    money_patterns: ["\\$\\s?\\d", "\\bcontract\\b", "\\bdonation", "\\baward(ed)?\\b",
+                     "\\bgrant\\b", "\\bstake\\b", "\\bsubsid(y|ies)\\b", "\\bbillion\\b",
+                     "\\bmillion\\b"]
+
+# Research ladder (src/research/): events -> action studies -> proposals.
+# Needs ANTHROPIC_API_KEY in the env file; without it the study cycle idles.
+# LLM spend is capped per local day (user decision 2026-09-06: $5/day) with a
+# separate Sat+Sun pool for the deep L4/L5 investigations (Phase 4).
+research:
+  enabled: true
+  models: {extract: claude-sonnet-5, reason: claude-opus-5}
+  budget: {daily_usd: 1, weekend_pool_usd: 5}
+  # Per-study caps by level: a level whose cap exceeds the remaining budget
+  # is downgraded (never skipped silently); level 1 = no model.
+  level_caps:
+    2: {max_usd: 0.10}
+    3: {max_usd: 0.90, web_search_uses: 5, max_tool_calls: 12}   # keep <= budget.daily_usd or L3 never runs on weekdays (Budget.affordable_level)
+    4: {max_usd: 5.00, web_search_uses: 15, max_tool_calls: 40}
+    5: {max_usd: 15.00, web_search_uses: 25, max_tool_calls: 80}
+  min_level: 2                 # events below this are recorded, not studied
+  max_event_age_h: 24          # older unstudied level 1-3 events are marked ignored
+  deep_queue_age_h: 96         # level 4-5 events wait up to this long for the weekend pool
+  ties: {max_nodes: 25, depth: 2}   # level-5 government-ties expansion bounds
+  interval_min: 15             # study_cycle cadence inside the window
+  window_local: ["06:00", "20:00"]
+  max_studies_per_cycle: 3
+  families: {}                 # hypothesis_family -> {live: false|true} operator override of the auto gate
+  gate_min_n: 20               # matured twins needed before study_eval can demote a family
+
+# Supply-chain leading-indicator loaders (Round 2; docs/supply-chain-catalog/).
+# Free/public sources -> commodity_series / import_flow / security_sentiment.
+# Read-only data-gathering; hypothesis UNVALIDATED (no forward study) -> not scored.
+supply_chain:
+  fred_series:                       # FRED input-cost PPI/commodity series (needs FRED_API_KEY)
+    series:
+      WPU061403997:    {name: PPI synthetic flavor/perfume materials, unit: index, tickers: [EL, COTY, IPAR], sign: -1}
+      WPU0911:         {name: PPI wood pulp, unit: index, tickers: [KMB, PG], sign: -1}
+      PPOILUSDM:       {name: Global price of palm oil, unit: usd_per_metric_ton, tickers: [CL, PG, EPC], sign: -1}
+      PCU325193325193: {name: PPI ethyl alcohol manufacturing, unit: index, tickers: [IPAR, COTY, EL], sign: -1}
+      WPU06790999:     {name: PPI essential oils, unit: index, tickers: [EL, IPAR, COTY], sign: -1}
+  census_imports:                    # US import flow by HS code (needs CENSUS_API_KEY)
+    hs_codes: ["3304", "61", "62", "9018", "4015", "2941"]
+    months: 12
+  openfda_enforcement:               # FDA recall/enforcement events (no key); firm->ticker map has a built-in default
+    domains: [drug, device, food]
+    lookback_days: 365
+    page_limit: 1000
+  fda_drug_shortages:                # openFDA drug/shortages (no key); maker->ticker map has a built-in default
+    # maker_ticker_map: {}           # optional overrides; built-in starter dict covers the majors
+  cbp_uflpa:                         # CBP UFLPA forced-labor detentions -> bearish import-reliant pure-plays
+    # REQUIRED: without a sector_ticker_map the loader stages nothing (status=missing).
+    # CBP stats are a JS Tableau dashboard (no CSV/JSON) -> brittle scrape; map is load-bearing.
+    sector_ticker_map:
+      apparel:  [NKE, LULU, VFC, GAP, RL, PVH, URBN, ANF]
+      cotton:   [NKE, LULU, VFC, GAP, RL]
+      textiles: [VFC, PVH, RL]
+      footwear: [NKE, DECK, SKX, CROX]
+    # records: []                    # optional curated {sector, period, shipment_value} rows (offline path)
+
+logging:
+  dir: logs
+  level: INFO

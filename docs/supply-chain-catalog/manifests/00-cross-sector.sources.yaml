@@ -1,0 +1,194 @@
+# Chapter 0 — Cross-Sector Core & Shared Infrastructure
+# Free/public providers feeding 2+ sector chapters. Sector chapters REFERENCE these.
+# composite = 2*lead + 2*uniqueness + cleanliness + build_cost (max 30)
+# tier: P0 >=22, P1 14-21, P2 <14
+# Sorted P0 -> P1.
+
+- id: cbp_uflpa
+  name: CBP UFLPA Forced-Labor Enforcement Statistics Dashboard
+  provider: U.S. Customs and Border Protection (CBP)
+  endpoint: "https://www.cbp.gov/trade/forced-labor/enforcement"
+  access: "free"  # public dashboard; Tableau/HTML export, no JSON API
+  cadence: "monthly (dashboard refresh, lags period close)"
+  history: "since June 2022 (UFLPA effective); cumulative + by fiscal year"
+  measures: "count + customs value of shipments reviewed/detained/denied/released under UFLPA, by HTS-4, industry, country-of-origin"
+  mechanisms: [disruption, shortage_pricing]
+  sectors: [fashion/textiles, food, beauty/hygiene, hospital consumables]
+  lead_thesis: "ramp in detentions for an HTS-4 + country = discrete inventory/cost shock to concentrated importers (bearish), pricing power to domestic/alt-region substitutes (bullish)"
+  lead_time: "2-8 weeks"
+  tickers: []  # event feed; importer-loser vs domestic-substitute mapped per sector chapter
+  signal_sketch: "parse refresh into dated (HTS-4,country,detained_count,detained_value); event-dummy w/ ~8wk exp decay; -1 exposed importers, +1 named domestic substitutes; magnitude ~ z-score of detained_value vs HTS-4 trailing-12mo mean"
+  pipeline_fit: "security_sentiment (source='cbp_uflpa', detail=HTS-4+country+value) — discrete dated events, no new table"
+  scores: {lead: 4, uniqueness: 5, cleanliness: 3, build_cost: 3}
+  composite: 24
+  tier: P0
+  validation: "event-study CAR(-5,+20d) around dashboard-refresh dates for importers w/ concentrated exposure to a spiking HTS-4 vs matched no-exposure control; lead-lag detained_value YoY vs importer next gross-margin surprise"
+  caveats: "no JSON API -> Tableau/HTML scrape brittle; irregular refresh timing; HTS-4 coarse, ticker mapping needs 10-K sourcing geography; denials lag detentions"
+
+- id: san_pedro_teu
+  name: San Pedro Bay (Port of LA + Long Beach) Monthly Container Statistics (TEU)
+  provider: Port of Los Angeles + Port of Long Beach
+  endpoint: "https://www.portoflosangeles.org/business/statistics/container-statistics ; https://polb.com/business/port-statistics/"
+  access: "free"  # public, credit required; HTML table scrape
+  cadence: "monthly; prior month published in second half of following month (~3wk lag)"
+  history: "decades of monthly TEU (loaded/empty, import/export split)"
+  measures: "loaded inbound TEU (imports), loaded outbound TEU, empties, total; ~31% of US containerized imports"
+  mechanisms: [volume_demand, disruption]
+  sectors: [beauty/hygiene, fashion/textiles, food, hospital consumables, prescription meds]
+  lead_thesis: "loaded-import TEU is a physical lead on US consumer-goods sell-through; surge/collapse leads import-heavy retailer/staples revenue by a quarter; congestion/strikes are dated disruptions"
+  lead_time: "6-12 weeks"
+  tickers: []  # sector-wide demand overlay; import-heavy pure-plays mapped per sector
+  signal_sketch: "monthly loaded-inbound TEU -> YoY% + 3mo-MA z-score vs trailing-3yr seasonal baseline; +1 above-trend accel (bullish importers), -1 decel; separate event-dummy for dated congestion/labor disruptions"
+  pipeline_fit: "NEW commodity_series (continuous TEU); dated congestion events also -> security_sentiment"
+  scores: {lead: 4, uniqueness: 4, cleanliness: 3, build_cost: 3}
+  composite: 22
+  tier: P0
+  validation: "lead-lag xcorr inbound-TEU YoY(3MMA) vs aggregate revenue surprise of import-reliant discretionary basket; IC of TEU z-score vs forward 60d basket return; event-study CAR around port-disruption headlines"
+  caveats: "aggregate gateway proxy, not one ticker (cleanliness); two port sites/two scrapers; Lunar New Year + tariff front-loading distort seasonality; use loaded-inbound only"
+
+- id: census_intltrade
+  name: U.S. Census Bureau International Trade (Imports/Exports by HS code)
+  provider: U.S. Census Bureau (Foreign Trade Division)
+  endpoint: "https://api.census.gov/data/timeseries/intltrade/imports/hs ; https://api.census.gov/data/timeseries/intltrade/exports/hs"
+  access: "free-key:Census API key"  # https://api.census.gov/data/key_signup.html ; optional for low volume
+  cadence: "monthly; released ~5 weeks after reference month (FT-900 schedule)"
+  history: "monthly HS-code level 2013-present via timeseries API (longer in bulk files)"
+  measures: "general/customs value of imports+exports by HS code (to 10-digit), by country + district/port; quantity, shipping weight, transport mode"
+  mechanisms: [volume_demand, cost_margin, disruption]
+  sectors: [beauty/hygiene, fashion/textiles, food, hospital consumables, prescription meds]
+  lead_thesis: "monthly import quantity of an HS line = physical demand + landed-inventory proxy; import unit value (value/qty) = landed-cost margin proxy; both lead the Street's modeled quarter"
+  lead_time: "4-10 weeks"
+  tickers: []  # HS->ticker mapped per sector chapter
+  signal_sketch: "per HS line mapped to a ticker: quantity YoY% + seasonal-z (demand, +1 on accel); unit value YoY% (cost, -1 into buyer on accel); two separate signed series"
+  pipeline_fit: "NEW commodity_series (HS-code value/quantity/unit-value); dated trade-disruption inferences -> security_sentiment"
+  scores: {lead: 4, uniqueness: 4, cleanliness: 3, build_cost: 4}
+  composite: 23
+  tier: P0
+  validation: "lead-lag HS-line import-quantity YoY vs mapped ticker revenue surprise; lead-lag import unit-value YoY vs gross-margin surprise; IC vs forward 60-90d return"
+  caveats: "~5wk release lag eats lead; HS->ticker many-to-one unless near-monopoly importer (cleanliness); re-exports/warehousing distort quantity; country split adds dimensionality"
+
+- id: fred
+  name: FRED (Federal Reserve Economic Data) API — shared price/index series client
+  provider: Federal Reserve Bank of St. Louis
+  endpoint: "https://api.stlouisfed.org/fred/series/observations?series_id=<ID>&api_key=<KEY>&file_type=json"
+  access: "free-key:FRED API key"  # https://fred.stlouisfed.org/docs/api/api_key.html (free account)
+  cadence: "mirrors source release (mostly monthly PPI/import-export; some weekly/daily commodity+freight)"
+  history: "deep — many series to 1960; PPI commodity to 1947; import/export price indices 1980s-90s+"
+  measures: "wraps BLS PPI (PPIACO/PPIFIS + thousands of WPU sub-indices), BLS import/export price indices (IR*/IQ*/IREX*), select commodity/index series incl. Freightos Baltic Global Container Index, World-Bank-style series — uniform JSON API over many agencies"
+  mechanisms: [cost_margin, shortage_pricing]
+  sectors: [beauty/hygiene, fashion/textiles, food, hospital consumables, prescription meds]
+  lead_thesis: "the narrow PPI/import-price sub-index for a pure-play's dominant input leads its gross-margin compression; FRED = cheap uniform deeply-historical delivery layer over BLS/freight/commodity series"
+  lead_time: "4-12 weeks (series-dependent pass-through)"
+  tickers: []  # each sub-series mapped to pure-plays in sector chapters
+  signal_sketch: "input-cost series -> YoY% or 3mo-annualized change, z-score vs trailing-5yr; -1 when accelerating into buyer (margin), +1 for supplier w/ pricing power; lag by fitted pass-through"
+  pipeline_fit: "NEW commodity_series (source='fred', series_id, value) — shared with bls/worldbank"
+  scores: {lead: 3, uniqueness: 2, cleanliness: 2, build_cost: 5}
+  composite: 17
+  tier: P1
+  validation: "per-series lead-lag corr of chosen FRED input-cost series YoY vs mapped ticker gross-margin surprise; IC vs forward 90d after lag fit"
+  caveats: "whole-API record is low uniqueness/cleanliness (everyone has FRED; broad PPI diffuse); edge = narrow sub-series + correct lag + clean ticker (lives in sector chapters); check last_updated for discontinued series; prefer FRED over direct BLS where the series exists"
+
+- id: bls
+  name: BLS Public Data API v2 (PPI, import/export price indices, CPI by item)
+  provider: U.S. Bureau of Labor Statistics
+  endpoint: "https://api.bls.gov/publicAPI/v2/timeseries/data/"  # POST JSON
+  access: "free-key:BLS registration key"  # https://data.bls.gov/registrationEngine/ (v2: 50 series/req, 20yr span, 500 queries/day)
+  cadence: "monthly for PPI/import-export/CPI (BLS release calendar; PPI ~mid-month)"
+  history: "PPI commodity since 1947 (many series); import/export price indices 1980s+; CPI by item long"
+  measures: "source-of-truth Producer Price Index (WPU commodity codes), import/export price indices (MXP, by end-use + locality-of-origin), CPI by item; built-in net-change/percent-change calcs"
+  mechanisms: [cost_margin, shortage_pricing]
+  sectors: [beauty/hygiene, fashion/textiles, food, hospital consumables, prescription meds]
+  lead_thesis: "same as FRED — narrow PPI/import-price sub-index leads mapped pure-play margin; use BLS directly for series FRED lacks or for M13/locality-of-origin/catalog detail"
+  lead_time: "4-12 weeks (series-dependent)"
+  tickers: []  # mapped per sub-series in sector chapters
+  signal_sketch: "YoY%/annualized change of mapped input-cost series, z-scored, -1 buyer / +1 supplier, lagged by fitted pass-through (identical to FRED)"
+  pipeline_fit: "NEW commodity_series (source='bls', series_id, value)"
+  scores: {lead: 3, uniqueness: 2, cleanliness: 2, build_cost: 4}
+  composite: 16
+  tier: P1
+  validation: "same per-series lead-lag / IC study as FRED"
+  caveats: "POST/JSON 50-series batching + 500/day cap (more plumbing than FRED GET); WPU series-ID construction fiddly; same whole-API low-uniqueness caveat — prefer FRED for mirrored series, BLS for niche sub-series + calculations/catalog metadata"
+
+- id: eia
+  name: EIA (U.S. Energy Information Administration) Open Data API v2
+  provider: U.S. Energy Information Administration
+  endpoint: "https://api.eia.gov/v2/<route>/data/?api_key=<KEY>"  # routes e.g. petroleum/pri/spt, natural-gas/pri/sum, petroleum/pri/wfr (propane)
+  access: "free-key:EIA API key"  # https://www.eia.gov/opendata/register.php
+  cadence: "weekly (petroleum/propane) + monthly + daily (spot); weekly petroleum status Wednesdays"
+  history: "daily/weekly spot to 1980s-90s for majors; monthly long"
+  measures: "crude (WTI/Brent) spot, natural gas (Henry Hub) spot, propane + ethane spot (resin feedstock), distillate/diesel (freight cost); energy = upstream cost of resin/packaging/freight/process-heat"
+  mechanisms: [cost_margin, shortage_pricing]
+  sectors: [beauty/hygiene, fashion/textiles, food, hospital consumables, prescription meds]
+  lead_thesis: "propane/ethane + nat-gas feedstock lead polymer/resin prices -> packaging cost -> CPG/medical-consumable margins; diesel leads freight; feedstock spike = buyer margin compression + supplier pricing power"
+  lead_time: "4-12 weeks (feedstock -> resin -> packaging contract -> margin)"
+  tickers: [LYB, DOW, WLK]  # resin/petrochemical suppliers = +side on feedstock-margin spreads; packaging-heavy buyers = -side, named per sector
+  signal_sketch: "propane/ethane spot -> YoY% + z-score, or feedstock->polymer spread; +1 resin suppliers when feedstock cheap vs resin, -1 packaging buyers when feedstock/resin rising; lag to buyer contract reset"
+  pipeline_fit: "NEW commodity_series (source='eia', series_id, value)"
+  scores: {lead: 3, uniqueness: 3, cleanliness: 2, build_cost: 5}
+  composite: 19
+  tier: P1
+  validation: "3-stage chain: lead-lag propane/ethane spot YoY vs resin PPI vs packaging-heavy buyer gross-margin surprise; IC of feedstock-spread z-score vs forward return of resin suppliers"
+  caveats: "crude/Henry-Hub most-watched on Earth (uniqueness=1 for those) — keep to feedstock spreads + propane/ethane; resin pass-through contractual/sticky/laggy; spread construction is where uniqueness lives"
+
+- id: worldbank_pinksheet
+  name: World Bank Commodity Markets "Pink Sheet" (monthly) + GEM commodities
+  provider: World Bank (Prospects Group, Commodity Markets)
+  endpoint: "https://www.worldbank.org/en/research/commodity-markets ; CMO-Historical-Data-Monthly.xlsx (linked from landing page)"
+  access: "free"  # no key; direct XLSX download
+  cadence: "monthly; released ~first week of month for prior month"
+  history: "monthly nominal prices since 1960 for 100+ commodity series"
+  measures: "spot prices for agricultural (cotton 'Cotton A Index', sugar, soybean/palm oil, cocoa, coffee, grains, beef), beverages, raw materials, fertilizers, metals, energy — USD global benchmarks"
+  mechanisms: [cost_margin, shortage_pricing]
+  sectors: [fashion/textiles, food, beauty/hygiene]
+  lead_thesis: "global benchmark price of a raw ag input leads the gross margin of firms that buy it (apparel<-cotton; confectionery/coffee/edible-oil CPG<-cocoa/coffee/palm); spike leads buyer margin compression + upstream pricing power"
+  lead_time: "4-12 weeks"
+  tickers: []  # cotton->fashion, cocoa/coffee/sugar/oil->food, palm->beauty; named per sector
+  signal_sketch: "monthly benchmark price -> YoY% + z-score vs trailing-5yr; -1 into buyer when accelerating, +1 upstream producer w/ same exposure; lag to buyer hedging/contract horizon"
+  pipeline_fit: "NEW commodity_series (source='worldbank', series_id, value)"
+  scores: {lead: 3, uniqueness: 3, cleanliness: 2, build_cost: 4}
+  composite: 18
+  tier: P1
+  validation: "lead-lag Cotton A Index YoY vs apparel-maker gross-margin surprise; cocoa YoY vs confectioner margin; IC vs forward 90d return"
+  caveats: "XLSX link/path + sheet layout change periodically (re-resolve from landing page, mildly brittle); monthly only; benchmark != hedged cost so pass-through laggy/partial; overlaps FRED/BLS (pick one source per commodity); IMF Primary Commodity Prices = free cross-check"
+
+- id: noaa_drought
+  name: NOAA NCEI Climate Data Online (CDO) v2 + U.S. Drought Monitor (USDM)
+  provider: NOAA NCEI + National Drought Mitigation Center (UNL)
+  endpoint: "https://www.ncei.noaa.gov/cdo-web/api/v2/data?datasetid=GHCND (token header) ; https://droughtmonitor.unl.edu/ (weekly JSON/GIS) ; https://www.drought.gov/data-download"
+  access: "free-key:NOAA CDO token"  # https://www.ncdc.noaa.gov/cdo-web/token (5 req/s, 10000/day). USDM free, no key
+  cadence: "USDM weekly (released Thursdays, through prior Tuesday); GHCN daily"
+  history: "GHCN daily decades; USDM weekly since 2000"
+  measures: "USDM drought category D0-D4 by area/state/county; NCEI temp/precip/growing-degree-days by station — ag growing-condition leading indicators"
+  mechanisms: [shortage_pricing, cost_margin]
+  sectors: [food, fashion/textiles]
+  lead_thesis: "growing-season drought over a key region leads harvest shortfall -> benchmark price spike (Pink Sheet/FRED) -> buyer margins; drought is the EARLIEST link, it leads the price series themselves"
+  lead_time: "8-20+ weeks (longest in chapter)"
+  tickers: []  # cotton-belt drought->fashion; corn/soy/wheat-belt->food/feed+protein; upstream ag producers benefit (+side)
+  signal_sketch: "per crop region: drought-severity = area-weighted sum(category x area) of D2-D4 in growing window; YoY/anomaly z-score; +1 upstream/shortage beneficiary, -1 downstream buyer; decay off-season"
+  pipeline_fit: "NEW commodity_series (continuous drought-severity index; source='usdm', region, value); catastrophic-drought declarations may also -> security_sentiment"
+  scores: {lead: 5, uniqueness: 4, cleanliness: 2, build_cost: 3}
+  composite: 23
+  tier: P1  # raw composite 23 (P0 threshold met) but tiered P1 conservatively for diffuse multi-link mapping; P0-CANDIDATE pending validation
+  validation: "lead-lag growing-season drought-severity index vs crop benchmark-price YoY (link 1) and vs downstream buyer margin surprise (full chain); event-study CAR for upstream producers around severe-drought-onset weeks"
+  caveats: "longest lead but most diffuse mapping (drought->price->margin, each link leaky, cleanliness=2); USDM region-level not field-level; weather != realized yield (irrigation/acreage/global substitution intervene); two sources (CDO token+station selection; USDM JSON lightly documented); promote to P0 in food/fashion chapters if forward study confirms"
+
+- id: openfda
+  name: openFDA — shared API client & base mechanics (CAERS/enforcement/recalls/shortages)
+  provider: U.S. Food & Drug Administration (openFDA)
+  endpoint: "https://api.fda.gov  (e.g. /food/enforcement.json, /food/event.json, /drug/enforcement.json, /drug/event.json, /drug/shortages.json, /device/enforcement.json, /device/event.json, /cosmetic/event.json)"
+  access: "free-key:openFDA / api.data.gov key"  # https://api.data.gov/signup/ ; no key 240/min+1000/day per IP, with key 240/min+120000/day per key
+  cadence: "event/recall-driven, frequent (enforcement ~weekly, events rolling) — treat as event feed"
+  history: "enforcement/recall back to ~2004; event datasets multi-year"
+  measures: "dated recall/enforcement actions (class I/II/III, firm, product, reason, distribution); adverse-event counts (CAERS/FAERS/MAUDE); drug shortage list entries"
+  mechanisms: [disruption, shortage_pricing]
+  sectors: [beauty/hygiene, food, hospital consumables, prescription meds]
+  lead_thesis: "Class I/II recall or drug-shortage listing = discrete dated shock; recalling/short firm loses revenue + remediation cost (bearish), competitor absorbing demand gains (bullish); adverse-event surges can pre-stage a recall"
+  lead_time: "0-6 weeks (recalls near-coincident but precede earnings recognition; a shortage listing can lead a competitor tailwind by a quarter)"
+  tickers: []  # firm-name -> ticker via existing EDGAR resolver (src/data/resolve.py); per-sector
+  signal_sketch: "each enforcement/shortage record -> dated event, resolve firm->ticker; -1 recalling firm (magnitude ~ class & distribution breadth, ~6wk exp decay), +1 clean named competitor on a meaningful shortage; CAERS/MAUDE rolling count z-score = early-warning overlay"
+  pipeline_fit: "security_sentiment (source='openfda:<domain>', detail=class+product+reason) — discrete dated events, no new table; rolling adverse-event counts could optionally use commodity_series"
+  scores: {lead: 2, uniqueness: 3, cleanliness: 4, build_cost: 4}
+  composite: 18
+  tier: P1
+  validation: "event-study CAR(-2,+15d) around Class I/II recall publish dates for recalling firm + top named competitor; for shortages, lead-lag of shortage-listing dates vs competitor revenue surprise"
+  caveats: "recalls near-coincident (lead=2) — edge = polling speed + substitute-winner mapping + adverse-event counts as pre-recall overlay; firm->ticker resolution noisy (private firms/subsidiaries/co-manufacturers; labeler != listed parent); class+distribution drive magnitude, not always clean; infra record — per-endpoint lead/cleanliness higher in meds/device/food chapters"

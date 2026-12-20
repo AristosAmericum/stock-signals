@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- RETIRED 2026-09: the weekday 12:00 PT propose-only cycle is now run by the conductor daemon
+     (com.graham.stockmarket.conductor); install.sh boots this label OUT.
+     Kept only as a reference / manual fallback. -->
+<!-- macOS launchd agent: scheduled PROPOSE-ONLY cycle, weekdays at 12:00
+     local Pacific = 15:00 ET (ET and PT shift on the same DST dates, so the
+     3h offset — and therefore the 15:00 ET intent — holds year-round;
+     launchd calendar intervals always use the box's local time and cannot be
+     pinned to another TZ). One hour before the close: rank on the freshest
+     data, queue proposals for human review in the dashboard's Decisions tab,
+     accrue the paper forward record. NO orders are executed by this job —
+     run_agent.sh passes --propose-only; flipping to autonomous execution is
+     a deliberate manual edit gated on the forward-eval go-live checklist.
+     Installed by scripts/install.sh (propose-only makes it safe to install
+     by default): @REPO@ is sed-templated to the real repo path into
+     ~/Library/LaunchAgents/, then bootstrapped. Do not load this file
+     directly. install.sh refuses to run while a KILL file is present; it
+     does NOT require dry-run — the mini runs LIVE by design, and this job
+     stays propose-only regardless. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.graham.stockmarket.agent</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@REPO@/scripts/run_agent.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@REPO@</string>
+
+    <!-- Weekdays (Mon=1 .. Fri=5) at 12:00 PT = 15:00 ET -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+    </array>
+
+    <key>StandardOutPath</key>
+    <string>@REPO@/logs/agent.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@REPO@/logs/agent.err.log</string>
+</dict>
+</plist>

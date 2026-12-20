@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- RETIRED 2026-09: the nightly 21:30 autopull is now run by the conductor daemon
+     (com.graham.stockmarket.conductor); install.sh boots this label OUT.
+     Kept only as a reference / manual fallback. -->
+<!-- macOS launchd agent: nightly reference-dataset autopull at 21:30 local
+     (every day — the autopull itself decides which sources are due from
+     ingest_log ages, so daily/weekly/monthly cadences all ride one job).
+     Installed by scripts/install.sh: @REPO@ is sed-templated to the real
+     repo path into ~/Library/LaunchAgents/, then bootstrapped. Do not load
+     this file directly.
+
+     Sleep/power notes: if the Mac is ASLEEP at 21:30, launchd coalesces the
+     missed event into one run at wake; if it is POWERED OFF, the event is
+     skipped entirely and the age-based due-check simply catches up the next
+     night. Manual kick: launchctl start com.graham.stockmarket.autopull -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.graham.stockmarket.autopull</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@REPO@/scripts/run_autopull.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@REPO@</string>
+
+    <!-- Every day at 21:30 (no Weekday key = daily) -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key><integer>21</integer>
+        <key>Minute</key><integer>30</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>@REPO@/logs/autopull.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@REPO@/logs/autopull.err.log</string>
+</dict>
+</plist>

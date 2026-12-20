@@ -1,0 +1,321 @@
+# Chapter 1 — Beauty / Hygiene Products — source manifest
+# All FREE/public. FRED/Census/openFDA base providers owned by Chapter 0; this
+# manifest cites the SPECIFIC series/endpoint each beauty signal needs.
+# Sorted P0 -> P2.
+
+sources:
+  - id: fragrance_perfume_ppi
+    name: PPI — Synthetic Organic Chemicals for Use as Flavor and Perfume Materials
+    provider: US BLS via FRED (Chapter 0 provider)
+    endpoint: https://fred.stlouisfed.org/series/WPU061403997  # API: https://api.stlouisfed.org/fred/series/observations?series_id=WPU061403997
+    access: "free-key: FRED API key"
+    cadence: monthly (BLS PPI release ~mid-month)
+    history: index base Dec 2007=100; series to ~2007
+    measures: producer price index for synthetic aroma chemicals (core fragrance input)
+    mechanisms: [cost_margin]
+    sectors: [beauty, personal-care]
+    lead_thesis: >
+      Fragrance is the biggest variable input for IPAR/COTY; aroma-chemical PPI moves
+      before contracted prices flow into COGS, leading gross-margin compression ~1-2q.
+    lead_time: 1-2 quarters
+    tickers: [IPAR, COTY, EL]
+    signal_sketch: >
+      monthly index -> 12m YoY% -> z-score (5y) -> NEGATE (rising cost bearish buyer);
+      scale by fragrance COGS weight (IPAR 1.0, COTY 0.7, EL 0.4); clip [-1,1].
+    pipeline_fit: NEW input_cost_series (continuous)
+    scores: {lead: 4, uniqueness: 5, cleanliness: 4, build_cost: 5}
+    composite: 27
+    tier: P0
+    validation: lead-lag corr WPU061403997 YoY (lag 0-3q) vs IPAR/COTY gross-margin surprise; event-study on >2sigma YoY vs forward 60d fragrance basket return.
+    caveats: synthetic aroma chemicals only (naturals via essential_oils_ppi); narrow obscure series.
+
+  - id: fluff_wood_pulp_ppi
+    name: "PPI — Pulp, Paper & Allied Products: Wood Pulp"
+    provider: US BLS via FRED (Chapter 0 provider)
+    endpoint: https://fred.stlouisfed.org/series/WPU0911  # sub WPU091105; API api.stlouisfed.org/fred/series/observations?series_id=WPU0911
+    access: "free-key: FRED API key"
+    cadence: monthly (BLS PPI release)
+    history: WPU0911 to 1926; WPU091105 from 2006
+    measures: producer price index for wood pulp (proxy for fluff pulp)
+    mechanisms: [cost_margin]
+    sectors: [hygiene]
+    lead_thesis: >
+      Pulp is KMB's #1 COGS line; pulp PPI YoY leads KMB gross-margin direction ~1-2q;
+      management explicitly guides on pulp cost.
+    lead_time: 1-2 quarters
+    tickers: [KMB, PG]
+    signal_sketch: monthly index -> YoY% -> z (5y) -> NEGATE -> scale (KMB 1.0, PG 0.4); clip [-1,1].
+    pipeline_fit: NEW input_cost_series
+    scores: {lead: 4, uniqueness: 4, cleanliness: 5, build_cost: 5}
+    composite: 26
+    tier: P0
+    validation: lead-lag pulp YoY vs KMB gross-margin surprise; IC of negated z vs KMB forward 90d return.
+    caveats: wood pulp != fluff pulp exactly (fluff is premium softwood grade); directional proxy. Cross-check Chapter 0 World Bank pulp.
+
+  - id: fda_cosmetic_recall_enforcement
+    name: openFDA Cosmetic adverse-event + enforcement (recall) reports
+    provider: openFDA (Chapter 0 base provider api.fda.gov)
+    endpoint: https://api.fda.gov/cosmetic/event.json  # recalls: https://api.fda.gov/food/enforcement.json?search=product_type:Cosmetics ; docs https://open.fda.gov/apis/cosmetic/
+    access: "free (no key; optional key raises rate limit; 1000/call)"
+    cadence: event-driven; openFDA refresh ~weekly
+    history: cosmetic events ~2004-present (some 2001); enforcement/RES 2004-present
+    measures: counts + product/brand of adverse-event reports and recall classifications, dated
+    mechanisms: [disruption]
+    sectors: [beauty, personal-care]
+    lead_thesis: >
+      A cosmetic recall or adverse-event cluster on a named brand is a discrete dated
+      shock, bearish the owning ticker (sell-through hit + remediation + reputation),
+      sometimes bullish a clean rival; surfaces in the feed around the news cycle.
+    lead_time: days-weeks (event)
+    tickers: [EL, ELF, COTY, CL, PG]
+    signal_sketch: >
+      resolve product/brand -> owning ticker (curated brand map + EDGAR fallback);
+      recall/Class-I -1.0, Class-II -0.6, adverse-event cluster (count z>2) -0.4;
+      decay ~30 trading days; clean rival of recalled product optional +0.2.
+    pipeline_fit: EXISTING security_sentiment (source=openfda_cosmetic)
+    scores: {lead: 4, uniqueness: 5, cleanliness: 4, build_cost: 4}
+    composite: 26
+    tier: P0
+    validation: event-study CAR around recall dates for owning ticker (-5..+20d); confirm signed_value precedes drift.
+    caveats: brand->ticker mapping is hard (private label, multi-owner); adverse events noisy/consumer-submitted (use z-score); recalls mostly voluntary pre-MoCRA-GMP -> modest volume.
+
+  - id: palm_oil_global_price
+    name: Global price of Palm Oil
+    provider: IMF via FRED (Chapter 0; World Bank Pink Sheet cross-check)
+    endpoint: https://fred.stlouisfed.org/series/PPOILUSDM  # API api.stlouisfed.org/fred/series/observations?series_id=PPOILUSDM
+    access: "free-key: FRED API key"
+    cadence: monthly (IMF Primary Commodity Prices)
+    history: USD/metric ton, monthly, multi-decade
+    measures: global benchmark palm-oil price (feedstock for surfactants, fatty acids, glycerin, soap)
+    mechanisms: [cost_margin]
+    sectors: [hygiene, personal-care]
+    lead_thesis: >
+      Palm + derivatives (lauryl sulfates, fatty alcohols, glycerin) are the surfactant
+      backbone of soaps/body wash/shampoo/toothpaste; a commodity price leads even the PPI,
+      so it leads CL/PG input cost 1-3q.
+    lead_time: 1-3 quarters
+    tickers: [CL, PG, EPC]
+    signal_sketch: monthly USD/ton -> YoY% -> z (5y) -> NEGATE -> scale (CL 0.7, PG 0.5, EPC 0.4); pair with surfactant_soap_ppi; clip [-1,1].
+    pipeline_fit: NEW input_cost_series
+    scores: {lead: 5, uniqueness: 3, cleanliness: 3, build_cost: 5}
+    composite: 24
+    tier: P0
+    validation: lead-lag palm YoY (lag 1-3q) vs CL/PG gross-margin surprise; IC vs CL forward 90d return.
+    caveats: watched ag commodity (low uniqueness); pass-through diluted/hedged; food end-use noise -> pair with soap PPI.
+
+  - id: ethanol_alcohol_ppi
+    name: PPI — Ethyl Alcohol Manufacturing
+    provider: US BLS via FRED (Chapter 0 provider)
+    endpoint: https://fred.stlouisfed.org/series/PCU325193325193  # sub PCU3251933251930
+    access: "free-key: FRED API key"
+    cadence: monthly
+    history: multi-decade; recent base year
+    measures: producer price index for ethyl alcohol (carrier solvent in perfume/EDP)
+    mechanisms: [cost_margin]
+    sectors: [beauty]
+    lead_thesis: >
+      Perfume/EDP is mostly denatured ethanol by volume; ethanol PPI YoY leads fragrance
+      COGS, complementary to aroma-chemical cost.
+    lead_time: ~1 quarter
+    tickers: [IPAR, COTY, EL]
+    signal_sketch: monthly index -> YoY% -> z -> NEGATE -> scale (IPAR 0.6, COTY 0.5, EL 0.3); clip [-1,1].
+    pipeline_fit: NEW input_cost_series
+    scores: {lead: 3, uniqueness: 4, cleanliness: 3, build_cost: 5}
+    composite: 22
+    tier: P0
+    validation: lead-lag ethanol YoY vs IPAR gross-margin surprise; IC vs fragrance basket forward return.
+    caveats: ethanol driven by fuel/corn not cosmetics demand (exo noise); fraction of fragrance COGS.
+
+  - id: essential_oils_ppi
+    name: "PPI — All Other Chemical Preparations, incl. Essential Oils"
+    provider: US BLS via FRED (Chapter 0 provider)
+    endpoint: https://fred.stlouisfed.org/series/WPU06790999
+    access: "free-key: FRED API key"
+    cadence: monthly
+    history: index base Jun 1985=100; multi-decade
+    measures: producer price index covering essential oils (natural fragrance/cosmetic input)
+    mechanisms: [cost_margin, shortage_pricing]
+    sectors: [beauty]
+    lead_thesis: >
+      Naturals complement synthetics; a spike (botanical crop failure) signals scarcity,
+      bearish naturals-heavy formulators (EL/IPAR prestige) and a shortage-pricing tell;
+      captures the natural side fragrance_perfume_ppi misses.
+    lead_time: 1-2 quarters
+    tickers: [EL, IPAR, COTY]
+    signal_sketch: monthly index -> YoY% -> z -> NEGATE for buyers; flag >2sigma spikes as shortage_pricing events; scale (EL 0.5, IPAR 0.6, COTY 0.4).
+    pipeline_fit: NEW input_cost_series
+    scores: {lead: 3, uniqueness: 4, cleanliness: 3, build_cost: 5}
+    composite: 22
+    tier: P0
+    validation: lead-lag YoY vs prestige skincare/fragrance gross-margin surprise; spike months vs forward returns.
+    caveats: broad "all other chemical preparations" bucket -> essential oils only part of it (diluted); coarse proxy.
+
+  - id: cosmetics_import_price_naics
+    name: "Import Price Index (NAICS 3256): Soap, Cleaning Compound & Toilet Preparation Mfg"
+    provider: US BLS International Price Program via FRED (Chapter 0 provider)
+    endpoint: https://fred.stlouisfed.org/series/IZ3256  # export IY3256
+    access: "free-key: FRED API key"
+    cadence: monthly (BLS Import/Export Price Indexes release)
+    history: index base Dec 2021=100; NAICS MPI from ~2005
+    measures: price index of imported finished cosmetics/soap/toiletries
+    mechanisms: [cost_margin, disruption]
+    sectors: [beauty, hygiene]
+    lead_thesis: >
+      ELF imports nearly all finished product (China); EL imports heavily; rising import
+      prices (tariff/FX pass-through) compress landed-cost margin before reported COGS,
+      a finished-goods cost more direct than raw-commodity PPIs.
+    lead_time: 1-2 quarters
+    tickers: [ELF, EL, COTY]
+    signal_sketch: monthly index -> YoY% -> z -> NEGATE -> scale by import dependence (ELF 1.0, EL 0.6, COTY 0.4); clip [-1,1].
+    pipeline_fit: NEW input_cost_series
+    scores: {lead: 4, uniqueness: 4, cleanliness: 3, build_cost: 5}
+    composite: 24
+    tier: P0
+    validation: lead-lag IZ3256 YoY vs ELF gross-margin surprise; event-study around tariff-jump months vs ELF forward return.
+    caveats: NAICS 3256 bundles soap+cleaning+cosmetics (dilution); imported finished goods, not domestic raw inputs.
+
+  - id: cosmetics_imports_hs3304
+    name: US imports of perfume/cosmetics (HS 3303-3307) & soap (HS 3401)
+    provider: US Census Bureau International Trade API (Chapter 0 provider)
+    endpoint: "https://api.census.gov/data/timeseries/intltrade/imports/hs?get=I_COMMODITY,GEN_VAL_MO,GEN_QY1_MO&I_COMMODITY=3304&time=2026-01"  # vary HS 3303/3305/3306/3307/3401
+    access: "free-key: Census API key"
+    cadence: monthly (Census FT900, ~5 weeks after month-end)
+    history: monthly 2010-present (HS detail)
+    measures: customs value + quantity of imported cosmetics/soap by HS chapter
+    mechanisms: [volume_demand, disruption]
+    sectors: [beauty, hygiene]
+    lead_thesis: >
+      Physical import flow of finished cosmetics leads US sell-through / modeled quarter for
+      import-dependent names; rising quantity foreshadows inventory/demand, a collapse a soft
+      quarter; also catches discrete supply disruption (port/tariff/China).
+    lead_time: 1 quarter
+    tickers: [ELF, EL]
+    signal_sketch: >
+      monthly import quantity (HS3304 makeup/skincare, 3303 perfume) -> YoY% -> z ->
+      POSITIVE for importer demand (rising = bullish ELF near-term), flip to disruption-sign
+      on >2sigma collapse; scale ELF 1.0, EL 0.6.
+    pipeline_fit: NEW import_flow (HS-keyed; mapped to tickers on read)
+    scores: {lead: 4, uniqueness: 4, cleanliness: 3, build_cost: 4}
+    composite: 23
+    tier: P0
+    validation: lead-lag HS3304 import-qty YoY vs ELF net-sales surprise; IC of import-flow z vs ELF forward 90d return.
+    caveats: HS chapter not company-split; value mixes price+volume (use quantity); Census revises; tariff front-loading distorts.
+
+  - id: fda_cosmetic_import_alerts
+    name: "FDA Import Alerts, Industry 53 (Cosmetics) — Detention Without Physical Exam"
+    provider: FDA accessdata (no openFDA endpoint; Chapter 0 base does not cover this)
+    endpoint: https://www.accessdata.fda.gov/cms_ia/industry_53.html  # examples IA 53-06 / 53-17 / 53-21
+    access: "free (no key; HTML scrape, no API)"
+    cadence: event (alerts published/updated irregularly; pages dated)
+    history: current red/green-list state; revision dates per alert
+    measures: which firms/countries/products flagged for detention (DWPE) on cosmetics
+    mechanisms: [disruption]
+    sectors: [beauty, hygiene]
+    lead_thesis: >
+      A new import alert on a cosmetic firm/country chokes that supply lane, bearish a US
+      name sourcing there, sometimes bullish a domestically-sourced rival; discrete, dated,
+      signable.
+    lead_time: weeks
+    tickers: [ELF]
+    signal_sketch: >
+      diff red-list over time; new firm/country addition relevant to a ticker's sourcing
+      -> -0.5 with ~30d decay; broad China-cosmetics alert -> -0.2 to ELF; EDGAR/curated
+      supplier map firm->US buyer.
+    pipeline_fit: EXISTING security_sentiment (source=fda_import_alert)
+    scores: {lead: 4, uniqueness: 5, cleanliness: 3, build_cost: 2}
+    composite: 23
+    tier: P0
+    validation: event-study CAR around alert revision dates for mapped tickers; sanity vs whether alert names a known supplier.
+    caveats: brittle HTML scrape (no API); firm->public-buyer mapping sparse/manual; most alerts hit private importers -> fires occasionally but high-uniqueness.
+
+  - id: surfactant_soap_ppi
+    name: PPI — Soap & Other Detergent Manufacturing
+    provider: US BLS via FRED (Chapter 0 provider)
+    endpoint: https://fred.stlouisfed.org/series/PCU3256113256111  # household PCU32561132561146
+    access: "free-key: FRED API key"
+    cadence: monthly
+    history: various base years (Jun 1983=100 etc.); multi-decade
+    measures: producer price index for soap/detergent output (downstream of palm/surfactant)
+    mechanisms: [cost_margin]
+    sectors: [hygiene, personal-care]
+    lead_thesis: >
+      Mid-stream confirmation of palm/surfactant cost pass-through into the soap/cleanser
+      category feeding CL/PG/EPC; use as confirm filter on palm_oil_global_price.
+    lead_time: ~1 quarter
+    tickers: [CL, PG, EPC]
+    signal_sketch: monthly index -> YoY% -> z -> NEGATE -> scale (CL 0.6, PG 0.4, EPC 0.3); confluence boost when sign agrees with palm signal.
+    pipeline_fit: NEW input_cost_series
+    scores: {lead: 3, uniqueness: 3, cleanliness: 3, build_cost: 5}
+    composite: 20
+    tier: P1
+    validation: lead-lag PPI YoY vs CL gross-margin surprise; confirm it lags palm commodity ~1q (chain-order check).
+    caveats: more coincident than upstream commodity (lower lead); industry output index, not clean single-ticker.
+
+  - id: titanium_dioxide_ppi
+    name: "PPI — Chemicals & Allied Products: Titanium Pigments"
+    provider: US BLS via FRED (Chapter 0 provider)
+    endpoint: https://fred.stlouisfed.org/series/WPU06220209
+    access: "free-key: FRED API key"
+    cadence: monthly
+    history: index base 1982=100; multi-decade
+    measures: producer price index for TiO2 pigment (whitener in cosmetics, toothpaste, sunscreen)
+    mechanisms: [cost_margin]
+    sectors: [beauty, hygiene]
+    lead_thesis: >
+      TiO2 is the whitener in foundation/powder/toothpaste/sunscreen; YoY nudges CL
+      (toothpaste) and ELF/EL (cosmetics) margins.
+    lead_time: ~1 quarter
+    tickers: [CL, ELF, EL]
+    signal_sketch: monthly index -> YoY% -> z -> NEGATE -> small scale (CL 0.3, ELF 0.3, EL 0.2); clip [-1,1].
+    pipeline_fit: NEW input_cost_series
+    scores: {lead: 3, uniqueness: 3, cleanliness: 2, build_cost: 5}
+    composite: 19
+    tier: P1
+    validation: lead-lag YoY vs CL/ELF gross-margin surprise (expect weak - small COGS share).
+    caveats: TiO2 dominated by paint/coatings demand not cosmetics -> mostly exo noise; tiny COGS share -> low weight.
+
+  - id: packaging_resin_pet_ppi
+    name: PPI — Plastics Material & Resin Manufacturing
+    provider: US BLS via FRED (Chapter 0 provider)
+    endpoint: https://fred.stlouisfed.org/series/PCU325211325211  # packaging PCU3261993261994
+    access: "free-key: FRED API key"
+    cadence: monthly
+    history: PCU325211325211 from 1976; multi-decade
+    measures: producer price index for plastic resin / plastic packaging (oil-linked)
+    mechanisms: [cost_margin]
+    sectors: [beauty, hygiene]
+    lead_thesis: >
+      Packaging resin (oil-linked) is a small but universal cost across all beauty/hygiene
+      names; a broad macro nudge, not a clean per-ticker signal.
+    lead_time: ~1 quarter
+    tickers: [PG, CL, KMB, ELF, EL, COTY, IPAR]
+    signal_sketch: monthly index -> YoY% -> z -> NEGATE -> small uniform scale (~0.2) across sector basket; clip [-1,1].
+    pipeline_fit: NEW input_cost_series
+    scores: {lead: 3, uniqueness: 2, cleanliness: 1, build_cost: 5}
+    composite: 16
+    tier: P1
+    validation: lead-lag resin YoY vs sector basket gross-margin surprise (expect weak/diffuse).
+    caveats: affects whole economy (lowest uniqueness, diffuse); small COGS share; oil-linked co-moves with everything -> confirm-only.
+
+  - id: retail_social_proxy
+    name: Free demand proxy (Google Trends / Reddit beauty subs)
+    provider: Google Trends (unofficial) / Reddit API
+    endpoint: https://oauth.reddit.com  # plus Google Trends via unofficial pytrends
+    access: "free / free-key: Reddit app credentials"
+    cadence: daily/weekly
+    history: Trends from 2004 (relative); Reddit live + limited archive
+    measures: search/mention volume for beauty brands as demand/sentiment proxy
+    mechanisms: [volume_demand]
+    sectors: [beauty]
+    lead_thesis: >
+      For viral consumer-driven names (ELF, e.l.f./Rhode, prestige hero products),
+      search/social interest can lead reported sell-through; weak, noisy, free.
+    lead_time: weeks (soft)
+    tickers: [ELF, EL]
+    signal_sketch: weekly brand search index -> YoY% / z -> POSITIVE small weight (ELF 0.3); tie-breaker only, not standalone.
+    pipeline_fit: EXISTING security_sentiment (source=retail_proxy)
+    scores: {lead: 3, uniqueness: 2, cleanliness: 2, build_cost: 3}
+    composite: 15
+    tier: P1
+    validation: IC of brand-search z vs ELF forward 30d return; lead-lag vs net-sales surprise.
+    caveats: Google Trends has no official API (ToS-grey, brittle); relative not absolute; brand!=ticker; heavy noise.

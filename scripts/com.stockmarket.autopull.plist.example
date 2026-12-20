@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- macOS launchd agent: nightly reference-dataset autopull at 21:30 local
+     (every day — the autopull itself decides which sources are due from
+     ingest_log ages, so daily/weekly/monthly cadences all ride one job).
+     Copy to ~/Library/LaunchAgents/com.stockmarket.autopull.plist, fix the
+     paths, then: launchctl load ~/Library/LaunchAgents/com.stockmarket.autopull.plist
+
+     Sleep/power notes: if the Mac is ASLEEP at 21:30, launchd coalesces the
+     missed event into one run at wake; if it is POWERED OFF, the event is
+     skipped entirely and the age-based due-check simply catches up the next
+     night. Manual kick: launchctl start com.stockmarket.autopull -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.stockmarket.autopull</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/user/Developer/stockMarket/scripts/run_autopull.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/user/Developer/stockMarket</string>
+
+    <!-- Every day at 21:30 (no Weekday key = daily) -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key><integer>21</integer>
+        <key>Minute</key><integer>30</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/user/Developer/stockMarket/logs/autopull.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/user/Developer/stockMarket/logs/autopull.err.log</string>
+</dict>
+</plist>

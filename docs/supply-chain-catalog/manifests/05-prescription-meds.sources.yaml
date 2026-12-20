@@ -1,0 +1,327 @@
+# Chapter 5 — Prescription Medication: source manifest
+# Composite = 2*lead + 2*uniqueness + cleanliness + build_cost (max 30)
+# tier: P0 >= 22, P1 14-21, P2 < 14
+# Sorted P0 -> P2.
+
+- id: fda_drug_shortages
+  name: FDA Drug Shortages (openFDA endpoint)
+  provider: FDA / openFDA (shares Ch.0 openFDA base)
+  endpoint: "https://api.fda.gov/drug/shortages.json?search=status:\"Current\"&limit=100"
+  access: FREE, no key required (optional Ch.0 openFDA key lifts rate limit to 240/min); JSON REST
+  cadence: endpoint updates daily; new listings/resolutions via change_date/update_date/initial_posting_date
+  history: 2012 -> present
+  measures: >
+    per-presentation shortage records: generic_name, proprietary_name, company_name, status
+    (Current/Resolved/Discontinued), shortage_reason, dosage_form, strength, presentation,
+    package_ndc, therapeutic_category, availability, initial_posting_date, change_date,
+    resolved_note, .openfda (manufacturer_name, brand_name, application_number)
+  mechanisms: [shortage_pricing, disruption]
+  sectors: [generic_injectables, sterile_makers, branded_own_drug_short, cdmo]
+  lead_thesis: >
+    Shortage of molecule X => fewer suppliers => remaining suppliers gain pricing power and
+    volume share weeks-to-quarters before it shows in reported revenue; firm whose plant
+    failure caused the shortage faces lost sales + remediation.
+  lead_time: weeks to 1-2 quarters
+  tickers: [TEVA(+), VTRS(+), AMRX(+), PFE(+/-), AMGN(+), CTLT(+/-)]
+  signal_sketch: >
+    For each status=Current record, resolve .openfda manufacturer_name/application_number ->
+    ticker (EDGAR). Count active shortages per ticker weighted by therapeutic_category Part-D
+    spend. s_t = tanh(active_shortages_where_remaining_supplier - active_where_named_cause),
+    clipped [-1,1]. New-listing pulse +0.5 (remaining supplier) / -0.5 (named cause).
+  pipeline_fit: >
+    Discrete listing/resolution events -> security_sentiment(source='fda_shortage'). Continuous
+    active-shortage roster -> NEW fact table drug_shortages(generic_name, package_ndc, ticker,
+    status, shortage_reason, therapeutic_category, initial_posting_date, change_date,
+    resolved_date, role ENUM('remaining_supplier','named_cause')).
+  scores: {lead: 5, uniqueness: 5, cleanliness: 4, build_cost: 3}
+  composite: 26
+  tier: P0
+  validation: >
+    Event-study CAR for remaining-supplier ticker(s) in [-5,+60]d around new shortage listing;
+    lead-lag corr of active-shortage count vs quarterly revenue surprise; IC of signed series
+    vs forward 60d return.
+  caveats: >
+    Molecule->ticker is many-to-many (needs EDGAR + ANDA-holder map, cross-link drugsfda).
+    shortage_reason often vague ("demand increase"/"other") weakening the named-cause sign.
+    Pricing-power magnitude depends on competitor count, not mere existence of a shortage.
+
+- id: fda_orange_book
+  name: Approved Drug Products with Therapeutic Equivalence Evaluations (Orange Book)
+  provider: FDA (CDER) - standalone bulk file, not openFDA
+  endpoint: "https://www.fda.gov/drugs/drug-approvals-and-databases/orange-book-data-files (EOBZIP.zip: products.txt, patent.txt, exclusivity.txt)"
+  access: FREE, no key, direct ZIP download (pipe/~-delimited ASCII)
+  cadence: data file refreshed monthly; patent/exclusivity expiry dates are forward-dated (calendar known months-to-years ahead)
+  history: current snapshot; NBER mirror 1985-2016 for backtest
+  measures: >
+    patent.txt: Appl_No, Patent_No, Patent_Expire_Date, Drug_Substance_Flag, Drug_Product_Flag.
+    exclusivity.txt: Appl_No, Exclusivity_Code, Exclusivity_Date. products.txt: Ingredient,
+    Trade_Name, Applicant, Appl_Type (N=NDA/A=ANDA), Approval_Date, RLD/RS flags.
+  mechanisms: [disruption]
+  sectors: [branded_innovator_loser, generic_challenger_winner]
+  lead_thesis: >
+    Last patent/exclusivity expiry for a blockbuster RLD = date generics can launch at risk ->
+    60-90% price erosion within a year; date published years in advance. Per-ticker patent-cliff
+    calendar (revenue-at-risk x time-to-expiry) front-runs consensus haircut + flags the generic
+    poised to capture the market.
+  lead_time: months to years (calendar); tradeable window 6-18 months of re-rating
+  tickers: [PFE(-), MRK(-), BMY(-), ABBV(-), AMGN(-), GILD(-), JAZZ(-), TEVA(+), VTRS(+), AMRX(+)]
+  signal_sketch: >
+    Join products.txt (NDA, Applicant->ticker) with patent.txt + exclusivity.txt on Appl_No.
+    cliff_t = sum_drugs revenue_share_d * exp(-days_to_last_expiry_d/365); s_branded =
+    -tanh(cliff_t/scale). Matched first-filer ANDA holder gets + pulse sized by branded Part-D
+    spend at expiry. Revenue share via external revenue or RH fundamentals proxy.
+  pipeline_fit: >
+    NEW fact table patent_cliffs(appl_no, ingredient, trade_name, branded_ticker, applicant,
+    last_patent_expire, last_exclusivity_expire, effective_cliff_date, generic_first_filer_ticker
+    NULLABLE). Discrete expiry-date pulses -> security_sentiment(source='orange_book').
+  scores: {lead: 5, uniqueness: 4, cleanliness: 4, build_cost: 3}
+  composite: 24
+  tier: P0
+  validation: >
+    Event-study branded CAR over [-250,+250]d around effective cliff date (expect negative);
+    symmetric first-filer CAR around 180-day exclusivity launch; backtest calendar on NBER
+    1985-2016 vs realized erosion.
+  caveats: >
+    Settlements/patent-dance delay actual entry past listed expiry (authorized generics, at-risk
+    launches) - listed dates are upper-bound triggers, no litigation outcomes encoded. Biologics
+    (Keytruda/Stelara/Humira) follow BPCIA 12-yr reference exclusivity not Orange Book - need
+    Purple Book (downloadable Excel, candidate follow-on). Applicant->ticker needs EDGAR + M&A
+    history (Hospira->PFE etc).
+
+- id: fda_drugsfda_approvals
+  name: Drugs@FDA (approval events via openFDA)
+  provider: FDA / openFDA (shares Ch.0 openFDA base)
+  endpoint: "https://api.fda.gov/drug/drugsfda.json?search=submissions.submission_status:\"AP\"+AND+submissions.submission_status_date:[20260101+TO+20261231]&limit=100"
+  access: FREE, no key (optional Ch.0 openFDA key for rate limit); JSON REST
+  cadence: endpoint refreshed ~weekly/monthly; filter submissions.submission_status='AP' by submission_status_date
+  history: records to ~1939, reliably rich post-2000
+  measures: >
+    application_number (NDA/ANDA/BLA), sponsor_name, submissions[].submission_type/
+    submission_status/submission_status_date, products[].brand_name/active_ingredients/
+    dosage_form/marketing_status, openfda.manufacturer_name/generic_name/product_ndc.
+  mechanisms: [disruption]
+  sectors: [generic_makers_anda, branded_innovators_nda]
+  lead_thesis: >
+    ANDA approval = regulatory green light preceding commercial launch + price erosion by weeks
+    (front-runs branded revenue hit and generic new revenue). First-in-class NDA approval =
+    positive sponsor revenue event (often after a known PDUFA date forward calendar).
+  lead_time: days to weeks (approval->launch lag); NDA approval more point-in-time
+  tickers: [TEVA(+), VTRS(+), AMRX(+), LLY(+), MRK(+), PFE(+/-), ABBV(+/-), BMY(+/-), AMGN(+), GILD(+), JAZZ(+), ZTS(+)]
+  signal_sketch: >
+    Poll daily for submission_status='AP' since last run. Map sponsor_name/openfda.
+    manufacturer_name -> ticker. ANDA: +0.4 sponsor, -0.3 matched RLD branded (via
+    active_ingredients<->Orange Book RLD) scaled by branded Part-D spend. NDA/BLA: +0.5 sponsor,
+    decayed if expected PDUFA. tanh of rolling 90d net pulses per ticker.
+  pipeline_fit: >
+    Discrete approval events -> security_sentiment(source='drugsfda_approval'). Optional NEW
+    fact table drug_approvals(appl_no, type, sponsor_ticker, ingredient, approval_date,
+    rld_branded_ticker NULLABLE).
+  scores: {lead: 3, uniqueness: 4, cleanliness: 4, build_cost: 4}
+  composite: 22
+  tier: P0
+  validation: >
+    Event-study CAR both legs (branded - / generic +) [-5,+30]d around ANDA approval; separate
+    NDA-approval sponsor CAR to measure pre-pricing by PDUFA; IC of net approval pulse vs forward
+    30d return.
+  caveats: >
+    Approval != launch (settlements; cross-link Orange Book). Key join ANDA active_ingredients ->
+    branded RLD ticker depends on current Orange Book RLD flags. NDA approvals well-telegraphed
+    (PDUFA public) -> small same-day surprise (reflected in lead=3).
+
+- id: fda_drug_enforcement
+  name: Drug Enforcement Reports / Recalls (openFDA)
+  provider: FDA / openFDA (shares Ch.0 openFDA base)
+  endpoint: "https://api.fda.gov/drug/enforcement.json?search=classification:\"Class+I\"+AND+report_date:[20260101+TO+20261231]&limit=100"
+  access: FREE, no key (optional Ch.0 openFDA key for rate limit); JSON REST
+  cadence: endpoint updates weekly (FDA Enforcement Report published every Wednesday)
+  history: 2004 -> present
+  measures: >
+    classification (Class I/II/III), recalling_firm, reason_for_recall, product_description,
+    product_quantity, status (Ongoing/Completed/Terminated), voluntary_mandated,
+    recall_initiation_date, report_date, distribution_pattern, code_info, openfda block.
+  mechanisms: [disruption, shortage_pricing]
+  sectors: [generic_injectables, cdmo, any_maker]
+  lead_thesis: >
+    Class I recall = quality/manufacturing failure -> lost sales + remediation + possible
+    follow-on warning letters/consent decrees; bearish maker event that often precedes the stock
+    reaction (low-salience report) and the quarter's hit. Mirror: competitors of the recalled
+    molecule gain share.
+  lead_time: days to a quarter
+  tickers: [TEVA(-), VTRS(-), AMRX(-), PFE(-), CTLT(-), BMY(-), competitors_of_recalled_molecule(+)]
+  signal_sketch: >
+    Poll weekly. Map recalling_firm/openfda.manufacturer_name -> ticker. Weight classification
+    (I=1.0, II=0.4, III=0.1) x log(product_quantity). Maker pulse -w decayed over 60d. If Class I
+    recall maps to a shortage-list molecule, small + pulses to competitor tickers. tanh of rolling
+    net per ticker.
+  pipeline_fit: >
+    Discrete events -> security_sentiment(source='fda_recall'). Reuses shortages fact-table join
+    for the competitor-uplift leg.
+  scores: {lead: 3, uniqueness: 4, cleanliness: 4, build_cost: 4}
+  composite: 22
+  tier: P0
+  validation: >
+    Event-study recalling_firm CAR [-2,+20]d around Class I report_date (expect negative); test
+    severity (class x quantity) predicts magnitude; competitor-uplift leg conditional on matched
+    shortage.
+  caveats: >
+    Most recalls Class II/III with negligible impact - signal concentrated in Class I + large
+    quantity (weighting essential). recalling_firm often a distributor/repackager not the MAH -
+    .openfda.manufacturer_name/application_number is the truer link. Recalls are reactive, a step
+    behind warning letters/483s (source 5).
+
+- id: fda_datadashboard_compliance
+  name: FDA Data Dashboard - Compliance Actions, Inspection Citations, Import Refusals
+  provider: FDA Office of Inspections & Investigations (OII) - separate from openFDA
+  endpoint: "https://api-datadashboard.fda.gov/v1/ (POST /compliance_actions, /inspections_citations, /import_refusals; docs https://datadashboard.fda.gov/oii/api/index.htm)"
+  access: FREE but requires a free Authorization-Key via OII Unified Logon (email account -> key emailed); POST + JSON body, Authorization-User/Authorization-Key headers
+  cadence: Compliance Actions updated weekly (final actions only); citations periodic; import refusals by fiscal year
+  history: inspections ~2009+; warning letters multi-year; import refusals by FY
+  measures: >
+    compliance: ActionType (Warning Letter/Seizure/Injunction), LegalName, FEINumber,
+    ActionTakenDate, State/CountryName, ProductType. citations: CFRNumber, ShortDescription,
+    FEINumber, InspectionEndDate. import_refusals: FirmLegalName, ProductCode, RefusalCharges,
+    CountryName, RefusalDate.
+  mechanisms: [disruption]
+  sectors: [generic_foreign_api_plants, cdmo, branded_affected_sites]
+  lead_thesis: >
+    Warning letter / Form 483 / import alert on a specific plant is the earliest public signal of
+    a manufacturing problem - precedes recalls, consent decrees, and the revenue/cost hit by
+    months. Import alert (DWPE) on a foreign API/finished-dose plant chokes supply. FEI->owner
+    mapping front-runs the disruption and consequent shortage.
+  lead_time: months (warning letter -> remediation/recall/revenue impact)
+  tickers: [TEVA(-), VTRS(-), AMRX(-), CTLT(-), PFE(-), competitors_if_supply_threatened(+)]
+  signal_sketch: >
+    Weekly pull of new warning letters + import refusals. Map FEINumber/LegalName -> ticker (needs
+    FEI->owner crosswalk). Weight Warning Letter > 483 citation; import refusals weighted by firm
+    reliance on the plant. Maker pulse -w decayed over 120d; tanh of rolling net.
+  pipeline_fit: >
+    Discrete events -> security_sentiment(source='fda_compliance'). Optional NEW fact table
+    fda_plant_actions(fei, owner_ticker, action_type, action_date, country, detail) for per-plant
+    history + foreign-API exposure map.
+  scores: {lead: 4, uniqueness: 4, cleanliness: 2, build_cost: 2}
+  composite: 20
+  tier: P1
+  validation: >
+    Event-study firm CAR [-5,+120]d around warning-letter ActionTakenDate (expect negative drift,
+    esp. repeat offenders / data-integrity citations); test whether a warning letter predicts a
+    subsequent recall/shortage for that firm (precedence vs sources 4/1).
+  caveats: >
+    FEI->ticker mapping is the hard part (establishments keyed by FEI not parent; foreign plants
+    list local legal names) - needs curated plant-ownership crosswalk (chief build cost). POST-only
+    API with registered key. Many letters hit private/foreign firms with no US ticker. Upgrade
+    ceiling: paid 483signal/Redica pre-normalize FEI->parent + add 483 full text (one line, not pursued).
+
+- id: census_api_imports
+  name: US Census International Trade - bulk pharmaceutical/API imports (HS chapter 29)
+  provider: US Census Bureau (OWNED BY Ch.0 - this chapter specifies HS lines + sign only)
+  endpoint: "Ch.0 Census Trade API (e.g. https://api.census.gov/data/timeseries/intltrade/imports/hs) filtered to HS 2941 (antibiotics), 2937 (hormones), 2936 (vitamins), 2933/2934 (heterocyclic N/S = bulk small-molecule APIs), partner India/China"
+  access: FREE (free Census API key - see Ch.0)
+  cadence: monthly, ~6-week lag (see Ch.0)
+  history: HS-level monthly imports ~2013+ (see Ch.0)
+  measures: GEN_VAL_MO (customs value), GEN_QY1_MO (quantity) by HS line x partner country -> implied unit API price (value/quantity)
+  mechanisms: [cost_margin]
+  sectors: [us_generic_makers_dependent_on_imported_api]
+  lead_thesis: >
+    ~80% of US generic API is imported (India/China). Sustained rise in unit import price of a
+    bulk API class precedes generic makers' COGS inflation + gross-margin compression by 1-2
+    quarters (inventory + contract lag).
+  lead_time: 1-2 quarters
+  tickers: [TEVA(-), VTRS(-), AMRX(-), CTLT(-partial)]
+  signal_sketch: >
+    Monthly API price index = unit value of HS 2933+2934 (+2941 for antibiotic makers), YoY %
+    change, 3-month smoothed. s = -tanh(yoy_unit_price_change/scale) on the generic basket; coarse
+    HS->firm so applied uniformly, optionally tilted by firm reliance on imported API.
+  pipeline_fit: >
+    Continuous series -> NEW fact table api_import_cost(hs_code, partner_country, month,
+    unit_value, yoy_change); signed maker overlay -> security_sentiment(source='api_import_cost')
+    monthly or as continuous feature. Reuses Ch.0 Census ingestion.
+  scores: {lead: 4, uniqueness: 3, cleanliness: 2, build_cost: 2}
+  composite: 17
+  tier: P1
+  validation: >
+    Lead-lag corr of API price index vs generic makers' reported gross margin (lag index 1-2
+    quarters); IC of signed overlay vs forward generic-basket return; compare HS-class moves to
+    firm COGS commentary in transcripts.
+  caveats: >
+    HS chapter-29 classes far coarser than a firm's actual API basket - per-ticker attribution
+    weak (sector-tilt overlay not clean per-name). Customs value includes freight/mix shifts.
+    Heavily overlaps Ch.0 commodity work - defer ingestion mechanics there; this entry asserts
+    sign + exact HS lines for the pharma universe.
+
+- id: clinicaltrials_gov
+  name: ClinicalTrials.gov REST API v2 (clinical-trial registry)
+  provider: NIH / NLM
+  endpoint: "https://clinicaltrials.gov/api/v2/studies?query.spons=Eli+Lilly&filter.overallStatus=COMPLETED&fields=protocolSection&pageSize=100&format=json (docs https://clinicaltrials.gov/data-api/api)"
+  access: FREE, no key, no signup; REST/JSON; ~50 req/min, token pagination
+  cadence: continuous (sponsors update records); poll lastUpdatePostDate changes + overallStatus/whyStopped transitions
+  history: registry to 2000, reliably complete post-2008 (FDAAA mandate)
+  measures: >
+    per NCT study: sponsor, phase, overallStatus (RECRUITING/ACTIVE/COMPLETED/TERMINATED/
+    SUSPENDED/WITHDRAWN), whyStopped, conditions, interventions, primaryCompletionDate,
+    studyFirstPostDate, lastUpdatePostDate, resultsFirstPostDate.
+  mechanisms: [disruption]
+  sectors: [branded_innovators_pipeline_driven]
+  lead_thesis: >
+    Phase 3 status change (primary-completion-date passing, status->COMPLETED/read-out imminent,
+    or ->TERMINATED/SUSPENDED with safety/efficacy whyStopped) can precede the company PR by days,
+    and the date is a forward calendar. Late-stage failure materially bearish; success bullish.
+  lead_time: days to weeks (status posts can lead PR); primary-completion-date is months-ahead calendar
+  tickers: [LLY(+/-), MRK(+/-), ABBV(+/-), BMY(+/-), AMGN(+/-), GILD(+/-), JAZZ(+/-), PFE(+/-)]
+  signal_sketch: >
+    Poll sponsors in universe; detect overallStatus + whyStopped transitions on Phase 2/3
+    interventional studies since last run. Pulse +-w, w = phase_weight * (1.0 if safety/efficacy
+    stop else 0.4). Decay over 10d. tanh of rolling per-ticker.
+  pipeline_fit: >
+    Discrete events -> security_sentiment(source='clinicaltrials'). Optional NEW fact table
+    trial_events(nct_id, sponsor_ticker, phase, status, why_stopped, event_date).
+  scores: {lead: 3, uniqueness: 3, cleanliness: 3, build_cost: 3}
+  composite: 16
+  tier: P1
+  validation: >
+    Event-study sponsor CAR [-3,+10]d around Phase 3 TERMINATED/COMPLETED transitions; test
+    whether registry status change leads the PR date; IC of signed pulse vs forward 10d return.
+  caveats: >
+    Status updates can lag the company disclosure (registry updated after PR) - precedence is
+    study-by-study, real mainly for less-watched mid-cap programs. whyStopped free text (parse
+    futility/safety/business; business stop != scientific failure). Big binary readouts already
+    priced; edge skews to under-covered programs. Sponsor field = legal entity (subsidiary/
+    partnership) -> fuzzy ticker mapping.
+
+- id: cms_partd_spending
+  name: Medicare Part D Spending by Drug (annual + quarterly)
+  provider: CMS (Centers for Medicare & Medicaid Services)
+  endpoint: "https://data.cms.gov/summary-statistics-on-use-and-payments/medicare-medicaid-spending-by-drug/medicare-part-d-spending-by-drug (+ quarterly preliminary dataset; CSV + data.cms.gov API)"
+  access: FREE, no key, CSV/API
+  cadence: annual analytic dataset (~1yr claims lag) + quarterly preliminary release running ahead
+  history: 2014 -> present (annual)
+  measures: >
+    per brand x generic x manufacturer: Tot_Spndng, Tot_Dsg_Unts, Tot_Clms, Tot_Benes,
+    Avg_Spnd_Per_Dsg_Unt, YoY change, manufacturer name(s).
+  mechanisms: [volume_demand, cost_margin]
+  sectors: [all_makers_weighted_to_large_medicare_exposure]
+  lead_thesis: >
+    Part D claim volume + dosage-unit trends are a demand proxy that can corroborate/contradict
+    the modeled quarter for a maker's key drug, and the manufacturer mapping makes a clean
+    exposure weight for the other signals (shortage/recall/cliff weighting).
+  lead_time: weak/lagging - annual cadence + ~1yr claims lag => coincident-to-lagging fundamental, used as weighting/exposure layer not a trigger
+  tickers: [all_universe_mapped_via_Mftr_Name]
+  signal_sketch: >
+    Per-ticker exposure map exposure[ticker][molecule] = Tot_Spndng/sum. Use as weight in sources
+    1-4 (signal magnitude proportional to drug Part-D spend). Weak standalone: YoY Tot_Dsg_Unts
+    growth surprise vs trend -> small signed nudge. No strong per-name series alone.
+  pipeline_fit: >
+    NEW fact table partd_spending(year, brand_name, generic_name, manufacturer, ticker,
+    tot_spending, tot_dosage_units, avg_spend_per_unit, yoy_change) - primarily a
+    dimension/weighting table feeding other sources, not a security_sentiment stream.
+  scores: {lead: 1, uniqueness: 2, cleanliness: 4, build_cost: 3}
+  composite: 12
+  tier: P2
+  validation: >
+    Lead-lag corr of Part-D dosage-unit YoY growth vs maker's quarterly revenue surprise (expect
+    coincident-to-lagging, near-zero lead); incremental test: does Part-D-spend weighting improve
+    the IC of the shortage/cliff signals vs equal-weighting?
+  caveats: >
+    Medicare-only (no commercial/Medicaid/cash) -> partial demand, skewed to older-patient classes.
+    Annual cadence + ~1yr lag kills the lead - explicitly an exposure-weighting layer, not a
+    trigger. Rising Tot_Spndng conflates price + volume (decompose via Tot_Dsg_Unts). Manufacturer
+    field can list multiple/overall.

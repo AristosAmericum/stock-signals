@@ -1,0 +1,1675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>QUIVER // DESK — signals console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+  /* ============ TOKENS ============ */
+  :root {
+    --ink:        #0C1116;
+    --panel:      #141B22;
+    --panel-2:    #1A232C;
+    --hairline:   #26303A;
+    --hairline-2: #313D49;
+    --white:      #EAE6DC;
+    --muted:      #76828E;
+    --muted-2:    #54606B;
+
+    --cold:       #4DA8C7;  /* capital flowing out — bearish */
+    --cold-deep:  #356B86;
+    --hot:        #FF8A3D;  /* capital flowing in — bullish */
+    --hot-deep:   #B85E26;
+    --amber:      #F0B43C;  /* live / dry-run status only */
+
+    --display: 'Space Grotesk', system-ui, sans-serif;
+    --ui:      'Inter', system-ui, sans-serif;
+    --mono:    'JetBrains Mono', ui-monospace, monospace;
+
+    --r: 3px;
+    --pad: clamp(14px, 2.2vw, 26px);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; }
+
+  body {
+    background:
+      radial-gradient(120% 80% at 80% -10%, #11202b 0%, transparent 55%),
+      radial-gradient(90% 70% at -10% 110%, #15110f 0%, transparent 50%),
+      var(--ink);
+    color: var(--white);
+    font-family: var(--ui);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+
+  /* faint scanline texture — the oscilloscope hum */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(255,255,255,0.014) 0px,
+      rgba(255,255,255,0.014) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+    z-index: 99;
+    mix-blend-mode: overlay;
+  }
+
+  .shell {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: var(--pad);
+  }
+
+  /* ============ MASTHEAD ============ */
+  .masthead {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    padding: 16px 20px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r);
+    background: linear-gradient(180deg, var(--panel) 0%, #10171e 100%);
+    position: relative;
+    overflow: hidden;
+  }
+  .masthead::after {
+    content: "";
+    position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+    background: linear-gradient(90deg, var(--cold-deep), var(--muted-2) 50%, var(--hot));
+    opacity: .55;
+  }
+
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin-right: auto;
+  }
+  .brand-mark {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: clamp(20px, 2.6vw, 27px);
+    letter-spacing: -0.5px;
+  }
+  .brand-mark .slash { color: var(--hot); }
+  .brand-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .live-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--amber);
+    box-shadow: 0 0 0 0 rgba(240,180,60,0.7);
+    animation: ping 2.4s ease-out infinite;
+    flex: none;
+  }
+  @keyframes ping {
+    0%   { box-shadow: 0 0 0 0 rgba(240,180,60,0.55); }
+    70%  { box-shadow: 0 0 0 8px rgba(240,180,60,0); }
+    100% { box-shadow: 0 0 0 0 rgba(240,180,60,0); }
+  }
+
+  .badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    padding: 6px 11px;
+    border-radius: var(--r);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .badge-dry {
+    color: var(--amber);
+    border: 1px solid rgba(240,180,60,0.4);
+    background: rgba(240,180,60,0.08);
+  }
+  .meta-stat {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .meta-stat b { color: var(--white); font-weight: 500; }
+  .meta-kill {
+    color: var(--cold);
+  }
+
+  /* ============ GRID ============ */
+  .grid {
+    display: grid;
+    grid-template-columns: 300px 1fr;
+    gap: 16px;
+    margin-top: 16px;
+  }
+  @media (max-width: 880px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    border: 1px solid var(--hairline);
+    border-radius: var(--r);
+    background: var(--panel);
+  }
+  .card-hd {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .card-hd h2 {
+    margin: 0;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 1.8px;
+    text-transform: uppercase;
+    color: var(--white);
+  }
+  .card-hd .hint {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted-2);
+    letter-spacing: .5px;
+  }
+
+  .rail { display: flex; flex-direction: column; gap: 16px; }
+
+  /* ---- guardrail meters ---- */
+  .meters { padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 17px; }
+  .meter-row { display: flex; flex-direction: column; gap: 7px; }
+  .meter-top {
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .meter-label {
+    font-size: 12px; color: var(--muted);
+    letter-spacing: .3px;
+  }
+  .meter-val { font-family: var(--mono); font-size: 12.5px; color: var(--white); }
+  .meter-val .cap { color: var(--muted-2); }
+  .track {
+    height: 6px; border-radius: 6px;
+    background: var(--panel-2);
+    border: 1px solid var(--hairline);
+    overflow: hidden;
+    position: relative;
+  }
+  .fill {
+    height: 100%;
+    width: 0;
+    border-radius: 6px;
+    transition: width 1.1s cubic-bezier(.2,.7,.2,1);
+  }
+  .fill.ok    { background: linear-gradient(90deg, var(--cold-deep), var(--cold)); }
+  .fill.warn  { background: linear-gradient(90deg, var(--hot-deep), var(--amber)); }
+  .fill.hot   { background: linear-gradient(90deg, var(--hot-deep), var(--hot)); }
+
+  /* ---- signal legend ---- */
+  .legend { padding: 6px 16px 16px; }
+  .legend-item {
+    display: grid;
+    grid-template-columns: 30px 1fr;
+    gap: 11px;
+    padding: 11px 0;
+    border-top: 1px solid var(--hairline);
+    align-items: start;
+  }
+  .legend-item:first-child { border-top: none; }
+  .legend-tag {
+    font-family: var(--mono); font-size: 9px; font-weight: 700;
+    letter-spacing: .5px; text-transform: uppercase; text-align: center;
+    color: var(--muted); margin-top: 2px;
+    padding: 3px 0; border-radius: 2px;
+    background: var(--panel-2); border: 1px solid var(--hairline);
+  }
+  .legend-name {
+    font-family: var(--mono); font-size: 12.5px; font-weight: 500;
+    color: var(--white); letter-spacing: .3px;
+  }
+  .legend-desc { font-size: 11.5px; color: var(--muted); line-height: 1.4; margin-top: 2px; }
+  .legend-weight {
+    font-family: var(--mono); font-size: 10.5px; color: var(--muted-2);
+    float: right;
+  }
+
+  /* ============ SIGNAL TAPE ============ */
+  .tape-wrap { padding: 8px 0 6px; position: relative; }
+
+  .tape-axis {
+    display: grid;
+    grid-template-columns: var(--rankw) var(--tickerw) var(--scorew) 1fr var(--subw);
+    align-items: center;
+    padding: 4px 16px 8px;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--muted-2);
+    text-transform: uppercase;
+  }
+  :root { --rankw: 30px; --tickerw: 66px; --scorew: 62px; --subw: 132px; }
+  .axis-bar { position: relative; text-align: center; }
+  .axis-bar span { position: relative; }
+  .axis-out { float: left; color: var(--cold); }
+  .axis-in  { float: right; color: var(--hot); }
+
+  .row {
+    display: grid;
+    grid-template-columns: var(--rankw) var(--tickerw) var(--scorew) 1fr var(--subw);
+    align-items: center;
+    padding: 9px 16px;
+    border-top: 1px solid var(--hairline);
+    position: relative;
+  }
+  .row.held { background: rgba(77,168,199,0.035); }
+  .row:hover { background: rgba(255,255,255,0.022); }
+
+  .rank {
+    font-family: var(--mono); font-size: 12px; color: var(--muted-2);
+    font-weight: 500;
+  }
+  .tk { display: flex; flex-direction: column; gap: 1px; }
+  .tk-sym {
+    font-family: var(--mono); font-weight: 700; font-size: 15px;
+    letter-spacing: .3px;
+  }
+  .tk-note {
+    font-size: 9.5px; letter-spacing: .5px; text-transform: uppercase;
+    color: var(--muted-2);
+  }
+  .tk-note.exit { color: var(--cold); }
+  .tk-note.hold { color: var(--muted); }
+
+  .score {
+    font-family: var(--mono); font-weight: 700; font-size: 15px;
+    text-align: right; padding-right: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* diverging bar */
+  .bar {
+    position: relative;
+    height: 22px;
+    margin-right: 8px;
+  }
+  .bar::before { /* center zero line */
+    content: "";
+    position: absolute; left: 50%; top: -3px; bottom: -3px;
+    width: 1px; background: var(--hairline-2);
+  }
+  .bar-fill {
+    position: absolute;
+    top: 4px; height: 14px;
+    border-radius: 2px;
+    width: 0;
+    transition: width .9s cubic-bezier(.2,.75,.25,1);
+  }
+  .bar-fill.pos { left: 50%; }
+  .bar-fill.neg { right: 50%; }
+  .bar-cap {
+    position: absolute; top: -2px; height: 18px; width: 2px;
+    background: var(--white); opacity: .85; border-radius: 2px;
+  }
+
+  /* sub-signal strip */
+  .subs { display: flex; gap: 4px; justify-content: flex-end; }
+  .sub {
+    width: 28px; height: 26px; border-radius: 2px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: var(--panel-2);
+    border: 1px solid var(--hairline);
+    position: relative;
+  }
+  .sub-k {
+    font-family: var(--mono); font-size: 8px; color: var(--muted-2);
+    text-transform: uppercase; letter-spacing: .5px;
+  }
+  .sub-v {
+    font-family: var(--mono); font-size: 10px; font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .sub-dim { opacity: .32; }
+
+  .divider-label {
+    padding: 11px 16px 6px;
+    border-top: 1px solid var(--hairline);
+    font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px;
+    text-transform: uppercase; color: var(--cold);
+    display: flex; align-items: center; gap: 9px;
+  }
+  .divider-label::after {
+    content: ""; flex: 1; height: 1px;
+    background: linear-gradient(90deg, rgba(77,168,199,0.35), transparent);
+  }
+  .buyline {
+    padding: 9px 16px 4px;
+    border-top: 1px dashed var(--hairline-2);
+    font-family: var(--mono); font-size: 10px; letter-spacing: 1px;
+    text-transform: uppercase; color: var(--muted-2);
+  }
+
+  /* ============ BLOTTER ============ */
+  .blotter { margin-top: 16px; }
+  .btable { width: 100%; border-collapse: collapse; }
+  .btable th {
+    text-align: left;
+    font-family: var(--mono); font-size: 10px; font-weight: 500;
+    letter-spacing: 1px; text-transform: uppercase; color: var(--muted-2);
+    padding: 10px 16px; border-bottom: 1px solid var(--hairline);
+  }
+  .btable td {
+    padding: 11px 16px;
+    border-bottom: 1px solid var(--hairline);
+    font-family: var(--mono); font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .btable tr:last-child td { border-bottom: none; }
+  .btable tr:hover td { background: rgba(255,255,255,0.02); }
+  .b-time { color: var(--muted); }
+  .b-sym { font-weight: 700; }
+  .b-side { font-weight: 700; letter-spacing: .5px; }
+  .b-side.buy { color: var(--hot); }
+  .b-side.sell { color: var(--cold); }
+  .b-reason { font-family: var(--ui); font-size: 12px; color: var(--muted); }
+
+  .pill {
+    font-family: var(--mono); font-size: 10px; font-weight: 700;
+    letter-spacing: .8px; text-transform: uppercase;
+    padding: 3px 8px; border-radius: 2px; white-space: nowrap;
+  }
+  .pill.submitted { color: var(--amber); border: 1px solid rgba(240,180,60,0.35); background: rgba(240,180,60,0.07); }
+  .pill.rejected  { color: var(--cold);  border: 1px solid rgba(77,168,199,0.35); background: rgba(77,168,199,0.07); }
+  .pill.filled    { color: var(--hot);   border: 1px solid rgba(255,138,61,0.35); background: rgba(255,138,61,0.07); }
+
+  footer {
+    margin: 22px 4px 6px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted-2);
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  }
+
+  /* ============ LOAD MOTION ============ */
+  .row, .blotter, .meter-row, .legend-item {
+    opacity: 0;
+    transform: translateY(5px);
+    animation: print .5s cubic-bezier(.2,.7,.2,1) forwards;
+  }
+  @keyframes print { to { opacity: 1; transform: none; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .row, .blotter, .meter-row, .legend-item { animation: none; opacity: 1; transform: none; }
+    .live-dot { animation: none; }
+    .fill, .bar-fill { transition: none; }
+    body::before { display: none; }
+  }
+
+  /* focus visibility */
+  a:focus-visible, .row:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+  /* ============ TABS ============ */
+  .tabs {
+    display: flex; gap: 2px; margin-top: 14px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .tab {
+    font-family: var(--display); font-weight: 600; font-size: 12px;
+    letter-spacing: 1.6px; text-transform: uppercase; color: var(--muted);
+    background: none; border: none; cursor: pointer;
+    padding: 11px 18px 13px; position: relative;
+  }
+  .tab:hover { color: var(--white); }
+  .tab[aria-selected="true"] { color: var(--white); }
+  .tab[aria-selected="true"]::after {
+    content: ""; position: absolute; left: 14px; right: 14px; bottom: -1px; height: 2px;
+    background: linear-gradient(90deg, var(--cold), var(--hot));
+  }
+  .tab .tcount { font-family: var(--mono); font-size: 10px; color: var(--muted-2); margin-left: 7px; letter-spacing: 0; }
+  .tab:focus-visible { outline: 2px solid var(--amber); outline-offset: -3px; }
+
+  .view[hidden] { display: none; }
+  .view { margin-top: 16px; }
+
+  /* ============ DATASET RIBBON ============ */
+  .ribbon {
+    display: flex; flex-wrap: wrap; align-items: stretch;
+    border: 1px solid var(--hairline); border-radius: var(--r);
+    background: linear-gradient(180deg, var(--panel) 0%, #10171e 100%);
+    overflow: hidden;
+  }
+  .rib { padding: 13px 18px; border-right: 1px solid var(--hairline); }
+  .rib-k {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 1px;
+    text-transform: uppercase; color: var(--muted-2);
+  }
+  .rib-v { font-family: var(--display); font-weight: 600; font-size: 20px; margin-top: 3px; line-height: 1.1; }
+  .rib-v small { font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 400; }
+  .rib.grow { flex: 1; border-right: none; min-width: 210px; }
+
+  .split { display: flex; height: 8px; border-radius: 6px; overflow: hidden; margin-top: 9px; }
+  .split .seg-b { background: linear-gradient(90deg, var(--hot-deep), var(--hot)); }
+  .split .seg-s { background: linear-gradient(90deg, var(--cold), var(--cold-deep)); }
+  .split-leg { display: flex; gap: 16px; margin-top: 7px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .split-leg b { color: var(--white); font-weight: 500; }
+  .lg-b { color: var(--hot); } .lg-s { color: var(--cold); }
+
+  /* party chip — typographic only; letter carries identity, no partisan fill */
+  .pty {
+    font-family: var(--mono); font-size: 10px; font-weight: 700;
+    width: 19px; height: 19px; flex: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 2px; border: 1px solid var(--hairline-2);
+    background: var(--panel-2); color: var(--muted);
+  }
+
+  /* ============ MOST-TRADED LEADERBOARD (rail) ============ */
+  .lb-row {
+    display: grid; grid-template-columns: 50px 1fr 50px; gap: 11px; align-items: center;
+    padding: 10px 16px; border-top: 1px solid var(--hairline);
+  }
+  .lb-row:first-child { border-top: none; }
+  .lb-row:hover { background: rgba(255,255,255,0.022); }
+  .lb-tk { font-family: var(--mono); font-weight: 700; font-size: 14px; }
+  .lb-meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .lb-meta .lg-b { font-weight: 700; } .lb-meta .lg-s { font-weight: 700; }
+  .lb-bar { height: 4px; border-radius: 4px; background: var(--panel-2); margin-top: 6px; overflow: hidden; }
+  .lb-bar i { display: block; height: 100%; width: 0; border-radius: 4px;
+    background: linear-gradient(90deg, var(--hairline-2), var(--muted)); transition: width .8s cubic-bezier(.2,.75,.25,1); }
+  .edge { font-family: var(--mono); font-size: 11.5px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* ============ DISCLOSURES FEED (main) ============ */
+  .feed-cap {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 16px; border-bottom: 1px solid var(--hairline);
+    font-family: var(--mono); font-size: 10px; letter-spacing: .5px; color: var(--muted-2);
+  }
+  .feed-cap .scale { flex: 1; display: flex; align-items: center; gap: 6px; max-width: 220px; }
+  .feed-cap .scale .rail-mini { flex: 1; height: 4px; border-radius: 4px;
+    background: linear-gradient(90deg, var(--muted-2), var(--amber)); opacity: .55; }
+
+  .fd-row {
+    display: grid; grid-template-columns: 19px minmax(110px,1fr) 128px 168px;
+    gap: 13px; align-items: center;
+    padding: 11px 16px; border-top: 1px solid var(--hairline);
+  }
+  .fd-row:first-child { border-top: none; }
+  .fd-row:hover { background: rgba(255,255,255,0.022); }
+  .fd-name { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fd-sub { font-family: var(--mono); font-size: 10px; color: var(--muted-2); margin-top: 1px; }
+  .fd-act { display: flex; flex-direction: column; gap: 2px; }
+  .fd-act-top { display: flex; align-items: baseline; gap: 6px; }
+  .side { font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .5px; white-space: nowrap; }
+  .side.buy { color: var(--hot); } .side.sell { color: var(--cold); } .side.exch { color: var(--muted); }
+  .fd-tk { font-family: var(--mono); font-weight: 700; font-size: 14px; }
+  .fd-amt { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .fd-lag { display: flex; flex-direction: column; gap: 4px; }
+  .fd-dates { font-family: var(--mono); font-size: 10px; color: var(--muted-2); white-space: nowrap; }
+  .fd-dates b { color: var(--muted); font-weight: 500; }
+
+  /* lag track — SIGNATURE: 0..45-day disclosure window (STOCK Act) */
+  .lagtrack { position: relative; height: 5px; border-radius: 5px;
+    background: var(--panel-2); border: 1px solid var(--hairline); }
+  .lagtrack i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 5px;
+    transition: width .8s cubic-bezier(.2,.75,.25,1); }
+  .lagtrack .limit { position: absolute; right: -1px; top: -3px; bottom: -3px; width: 1px; background: var(--cold); opacity: .45; }
+
+  /* ============ TOP TRADERS (diverging edge) ============ */
+  .tr-edge { display: flex; align-items: center; gap: 9px; justify-content: flex-end; }
+  .tr-num { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
+  .bar2 { position: relative; width: 58px; height: 16px; flex: none; }
+  .bar2::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--hairline-2); }
+  .bar2 i { position: absolute; top: 3px; height: 10px; width: 0; border-radius: 2px; transition: width .8s cubic-bezier(.2,.75,.25,1); }
+  .bar2 i.pos { left: 50%; } .bar2 i.neg { right: 50%; }
+  .lean { font-family: var(--mono); font-size: 11.5px; }
+
+  .src-note { padding: 12px 16px; font-family: var(--mono); font-size: 10.5px; color: var(--muted-2); border-top: 1px solid var(--hairline); }
+
+  /* reveal animation for lazily-rendered congress rows */
+  .reveal { opacity: 0; transform: translateY(5px); animation: print .5s cubic-bezier(.2,.7,.2,1) forwards; }
+
+  @media (max-width: 620px) {
+    .fd-row { grid-template-columns: 19px 1fr; row-gap: 6px; }
+    .fd-act, .fd-lag { grid-column: 2; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reveal { animation: none; opacity: 1; transform: none; }
+    .lb-bar i, .lagtrack i, .bar2 i { transition: none; }
+  }
+
+  /* ============ CLICKABLE ROWS ============ */
+  .clickable { cursor: pointer; }
+  .clickable:hover .fd-name, .clickable:hover .b-sym { color: var(--amber); }
+  .clickable .b-sym { transition: color .12s; }
+  .clickable:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+  .chev { color: var(--muted-2); font-family: var(--mono); }
+  .clickable:hover .chev { color: var(--amber); }
+
+  /* ============ TRADER DRAWER ============ */
+  .backdrop {
+    position: fixed; inset: 0; z-index: 100;
+    background: rgba(6,9,12,0.66); backdrop-filter: blur(2px);
+    opacity: 0; transition: opacity .25s ease;
+  }
+  .backdrop.show { opacity: 1; }
+  .backdrop[hidden] { display: none; }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 101;
+    width: min(480px, 92vw);
+    background: linear-gradient(180deg, #121922 0%, #0C1116 100%);
+    border-left: 1px solid var(--hairline-2);
+    box-shadow: -24px 0 60px rgba(0,0,0,0.5);
+    display: flex; flex-direction: column;
+    transform: translateX(100%); transition: transform .3s cubic-bezier(.2,.7,.2,1);
+  }
+  .drawer.show { transform: none; }
+  .drawer[hidden] { display: none; }
+
+  .dr-hd { padding: 20px 22px 15px; border-bottom: 1px solid var(--hairline); position: relative; flex: none; }
+  .dr-close {
+    position: absolute; top: 16px; right: 16px; width: 30px; height: 30px; border-radius: 3px;
+    background: var(--panel-2); border: 1px solid var(--hairline); color: var(--muted);
+    cursor: pointer; font-size: 14px; line-height: 1;
+  }
+  .dr-close:hover { color: var(--white); border-color: var(--hairline-2); }
+  .dr-name { font-family: var(--display); font-weight: 700; font-size: 21px; letter-spacing: -.3px;
+    display: flex; align-items: center; gap: 10px; padding-right: 36px; }
+  .dr-sub { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 5px; letter-spacing: .5px; }
+
+  .dr-stats { display: flex; flex-wrap: wrap; gap: 20px; padding: 14px 22px; border-bottom: 1px solid var(--hairline); flex: none; }
+  .dr-stat .k { font-family: var(--mono); font-size: 9.5px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted-2); }
+  .dr-stat .v { font-family: var(--mono); font-weight: 700; font-size: 16px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+  .dr-list { overflow-y: auto; padding: 0 22px 24px; flex: 1; }
+  .dr-list-hd {
+    position: sticky; top: 0; z-index: 1; background: #0E141B;
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted-2);
+    display: grid; grid-template-columns: 80px 1fr 56px; gap: 10px; padding: 11px 0 8px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .tdr {
+    display: grid; grid-template-columns: 80px 1fr 56px; gap: 10px; align-items: center;
+    padding: 9px 0; border-top: 1px solid var(--hairline);
+  }
+  .tdr:first-of-type { border-top: none; }
+  .tdr-sym { font-family: var(--mono); font-weight: 700; font-size: 13.5px; display: block; }
+  .tdr-dates { font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .tdr-dates b { color: var(--white); font-weight: 500; }
+  .tdr-amt { color: var(--muted-2); }
+  .tdr-edge { font-family: var(--mono); font-weight: 700; font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .drawer, .backdrop { transition: none; }
+  }
+
+  /* ============ REFERENCE ATLAS (sqlite explorer) ============ */
+  /* all rules namespaced .at-* to avoid colliding with the signals/congress views */
+
+  /* ---- SIGNATURE: the join-trail. a wired breadcrumb of the relational path
+       you've walked through the knowledge base (anchor -> row -> related table). */
+  .at-trail {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 2px 0;
+    padding: 13px 18px; margin-top: 16px;
+    border: 1px solid var(--hairline); border-radius: var(--r);
+    background: linear-gradient(180deg, var(--panel) 0%, #10171e 100%);
+    position: relative; overflow: hidden; min-height: 22px;
+  }
+  .at-trail::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+    background: linear-gradient(90deg, var(--cold-deep), var(--muted-2) 50%, var(--hot));
+    opacity: .5;
+  }
+  .at-trail .at-seed {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px;
+    text-transform: uppercase; color: var(--muted-2); margin-right: 12px;
+  }
+  .at-crumb {
+    display: inline-flex; align-items: baseline; gap: 7px;
+    background: none; border: none; cursor: pointer; padding: 3px 1px;
+    font-family: var(--mono); font-size: 12.5px; color: var(--muted);
+  }
+  .at-crumb .ck {
+    font-size: 9px; letter-spacing: .5px; text-transform: uppercase; color: var(--muted-2);
+  }
+  .at-crumb:hover { color: var(--white); }
+  .at-crumb.here { color: var(--white); cursor: default; }
+  .at-crumb.here .dot {
+    align-self: center; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--amber); box-shadow: 0 0 7px rgba(240,180,60,.6);
+  }
+  .at-link {
+    width: 34px; height: 2px; margin: 0 7px; flex: none; position: relative; align-self: center;
+    background: linear-gradient(90deg, var(--hairline-2), var(--muted-2));
+  }
+  .at-link::after {
+    content: ""; position: absolute; right: -1px; top: 50%; transform: translateY(-50%);
+    width: 4px; height: 4px; border-radius: 50%; background: var(--muted-2);
+  }
+
+  /* ---- rail: schema as an anchor-grouped patchbay ---- */
+  .at-grp { border-top: 1px solid var(--hairline); padding-bottom: 6px; }
+  .at-grp:first-child { border-top: none; }
+  .at-grp-hd {
+    display: flex; align-items: center; gap: 9px; padding: 12px 16px 6px;
+    font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .at-grp-hd .gl { font-size: 9px; color: var(--muted-2); }
+  .at-grp-hd .gn { color: var(--muted-2); margin-left: auto; }
+  .at-tbl {
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center;
+    padding: 7px 16px 8px; cursor: pointer;
+    border-left: 2px solid transparent; background: none; width: 100%; text-align: left;
+  }
+  .at-tbl:hover { background: rgba(255,255,255,0.022); }
+  .at-tbl.sel { background: rgba(77,168,199,0.06); border-left-color: var(--cold); }
+  .at-tbl.empty .at-tname, .at-tbl.empty .at-tcount { color: var(--muted-2); }
+  .at-tname { font-family: var(--mono); font-size: 12.5px; color: var(--white); letter-spacing: .2px; }
+  .at-tcount { font-family: var(--mono); font-size: 11px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  .at-tbar { grid-column: 1 / -1; height: 3px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+  .at-tbar i { display: block; height: 100%; width: 0; border-radius: 3px;
+    background: linear-gradient(90deg, var(--hairline-2), var(--muted)); transition: width .8s cubic-bezier(.2,.75,.25,1); }
+  .at-tbl.sel .at-tbar i { background: linear-gradient(90deg, var(--cold-deep), var(--cold)); }
+
+  /* ---- main: toolbar + data grid ---- */
+  .at-toolbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 11px 16px; border-bottom: 1px solid var(--hairline);
+  }
+  .at-search {
+    flex: 1; min-width: 150px; display: flex; align-items: center; gap: 9px;
+    background: var(--panel-2); border: 1px solid var(--hairline); border-radius: var(--r); padding: 7px 11px;
+  }
+  .at-search:focus-within { border-color: var(--hairline-2); }
+  .at-search .mag { color: var(--muted-2); font-family: var(--mono); font-size: 12px; }
+  .at-search input { flex: 1; background: none; border: none; color: var(--white);
+    font-family: var(--mono); font-size: 12.5px; outline: none; }
+  .at-search input::placeholder { color: var(--muted-2); }
+  .at-rowcount { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .at-btn {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase;
+    color: var(--muted); background: var(--panel-2); border: 1px solid var(--hairline);
+    border-radius: var(--r); padding: 7px 12px; cursor: pointer; white-space: nowrap;
+  }
+  .at-btn:hover { color: var(--white); border-color: var(--hairline-2); }
+  .at-btn.on { color: var(--amber); border-color: rgba(240,180,60,.4); background: rgba(240,180,60,.08); }
+
+  .at-tablewrap { overflow-x: auto; }
+  table.at-data { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  .at-data thead th {
+    text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--hairline-2);
+    color: var(--muted-2); font-weight: 500; font-size: 9.5px; letter-spacing: .8px;
+    text-transform: uppercase; white-space: nowrap; background: var(--panel);
+    position: sticky; top: 0; z-index: 1;
+  }
+  .at-data thead th .ty { color: var(--hairline-2); margin-left: 7px; font-size: 9px; letter-spacing: 0; }
+  .at-data thead th .pk { color: var(--amber); margin-left: 5px; font-size: 9px; }
+  .at-data tbody td {
+    padding: 8px 14px; border-top: 1px solid var(--hairline); color: var(--white);
+    white-space: nowrap; max-width: 340px; overflow: hidden; text-overflow: ellipsis; vertical-align: top;
+  }
+  .at-data tbody tr:hover { background: rgba(255,255,255,0.022); }
+  .at-null { color: var(--muted-2); font-style: italic; }
+  .at-num { color: var(--cold); font-variant-numeric: tabular-nums; }
+  .at-fk {
+    display: inline-flex; align-items: baseline; gap: 5px; cursor: pointer;
+    color: var(--white); border: 1px solid var(--hairline-2); border-radius: 2px;
+    padding: 2px 7px; background: var(--panel-2); font-family: var(--mono); font-size: 11.5px;
+  }
+  .at-fk .arl { color: var(--muted-2); font-size: 9px; }
+  .at-fk:hover { border-color: var(--hot); color: var(--hot); }
+  .at-fk:hover .arl { color: var(--hot); }
+  .at-fk:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+
+  .at-pager {
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    padding: 11px 16px; border-top: 1px solid var(--hairline);
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  .at-pager button {
+    font-family: var(--mono); font-size: 13px; line-height: 1; color: var(--muted);
+    background: var(--panel-2); border: 1px solid var(--hairline); border-radius: var(--r);
+    padding: 4px 10px; cursor: pointer;
+  }
+  .at-pager button:hover:not(:disabled) { color: var(--white); border-color: var(--hairline-2); }
+  .at-pager button:disabled { opacity: .3; cursor: default; }
+
+  /* ---- ad-hoc SQL console ---- */
+  .at-sql { display: none; padding: 14px 16px; border-bottom: 1px solid var(--hairline); }
+  .at-sql.open { display: block; }
+  .at-sql textarea {
+    width: 100%; min-height: 72px; resize: vertical; box-sizing: border-box;
+    background: var(--ink); border: 1px solid var(--hairline-2); border-radius: var(--r);
+    color: var(--white); font-family: var(--mono); font-size: 12.5px; line-height: 1.55; padding: 11px 13px; outline: none;
+  }
+  .at-sql textarea:focus { border-color: var(--cold-deep); }
+  .at-sql-bar { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .at-sql-hint { flex: 1; font-family: var(--mono); font-size: 10.5px; color: var(--muted-2); line-height: 1.4; }
+  .at-sql-hint code { color: var(--muted); }
+
+  /* ---- states: loading / empty / error ---- */
+  .at-state { padding: 50px 26px; text-align: center; }
+  .at-state .eg { font-family: var(--mono); font-size: 24px; letter-spacing: 4px; color: var(--hairline-2); }
+  .at-state h3 { font-family: var(--display); font-weight: 600; font-size: 15px; letter-spacing: .3px; margin: 16px 0 7px; color: var(--white); }
+  .at-state p { font-size: 13px; color: var(--muted); max-width: 440px; margin: 0 auto; line-height: 1.6; }
+  .at-state code { font-family: var(--mono); font-size: 12px; color: var(--amber);
+    background: var(--panel-2); border: 1px solid var(--hairline); border-radius: 2px; padding: 2px 7px; }
+  .at-err { font-family: var(--mono); font-size: 11.5px; color: #E0695C; padding: 11px 16px; border-top: 1px solid var(--hairline); white-space: pre-wrap; }
+
+  @media (max-width: 880px) {
+    .at-data tbody td { max-width: 200px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- ============ MASTHEAD ============ -->
+  <header class="masthead">
+    <div class="brand">
+      <span class="brand-mark">QUIVER<span class="slash">//</span>DESK</span>
+      <span class="brand-tag">alt-data signals console</span>
+    </div>
+    <span class="live-dot" aria-hidden="true"></span>
+    <span class="badge badge-dry">DRY RUN · no live orders</span>
+    <span class="meta-stat">cycle <b id="m-run">—</b></span>
+    <span class="meta-stat meta-kill">KILL <b>clear</b></span>
+  </header>
+
+  <!-- ============ TAB NAV ============ -->
+  <nav class="tabs" role="tablist" aria-label="Console views">
+    <button class="tab" role="tab" data-view="signals" aria-selected="true">Signals</button>
+    <button class="tab" role="tab" data-view="congress" aria-selected="false">Congress<span class="tcount">1,000 filings</span></button>
+    <button class="tab" role="tab" data-view="atlas" aria-selected="false">Reference<span class="tcount" id="at-tablabel">reference.sqlite</span></button>
+  </nav>
+
+  <!-- ============ VIEW: SIGNALS ============ -->
+  <section id="view-signals" class="view" role="tabpanel">
+  <div class="grid">
+    <!-- ============ RAIL ============ -->
+    <aside class="rail">
+      <section class="card">
+        <div class="card-hd">
+          <h2>Guardrail budget</h2>
+          <span class="hint" id="m-pv">port $—</span>
+        </div>
+        <div class="meters" id="meters"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-hd"><h2>Signal sources</h2><span class="hint">→ composite</span></div>
+        <div class="legend" id="legend"></div>
+      </section>
+    </aside>
+
+    <!-- ============ SIGNAL TAPE ============ -->
+    <main class="card">
+      <div class="card-hd">
+        <h2>Signal tape</h2>
+        <span class="hint">ranked tells · cold = capital out · hot = capital in</span>
+      </div>
+      <div class="tape-wrap">
+        <div class="tape-axis">
+          <span></span><span></span><span></span>
+          <span class="axis-bar"><span class="axis-out">− out</span><span>0</span><span class="axis-in">in +</span></span>
+          <span style="text-align:right">cng·ins·gov·att</span>
+        </div>
+        <div id="tape"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ============ BLOTTER ============ -->
+  <section class="card blotter">
+    <div class="card-hd"><h2>Order blotter</h2><span class="hint">this cycle · rails enforced pre-execution</span></div>
+    <table class="btable">
+      <thead>
+        <tr><th>time</th><th>ticker</th><th>side</th><th>qty</th><th>est $</th><th>status</th><th>reason</th></tr>
+      </thead>
+      <tbody id="blotter"></tbody>
+    </table>
+  </section>
+  </section><!-- /view-signals -->
+
+  <!-- ============ VIEW: CONGRESS ============ -->
+  <section id="view-congress" class="view" role="tabpanel" hidden>
+
+    <div class="ribbon" id="rib"></div>
+
+    <div class="grid" style="margin-top:16px">
+      <aside class="rail">
+        <section class="card">
+          <div class="card-hd"><h2>Most-traded by Congress</h2><span class="hint">12 mo · by # trades</span></div>
+          <div id="lb"></div>
+        </section>
+      </aside>
+
+      <main class="card">
+        <div class="card-hd"><h2>Recent disclosures</h2><span class="hint">newest first · click a member for full history</span></div>
+        <div class="feed-cap">
+          <span>disclosure lag</span>
+          <span class="scale">0d<span class="rail-mini"></span>45d</span>
+          <span>STOCK Act limit</span>
+        </div>
+        <div id="feed"></div>
+      </main>
+    </div>
+
+    <section class="card blotter">
+      <div class="card-hd"><h2>Top traders</h2><span class="hint">by activity · edge vs S&amp;P 500 · click for full history</span></div>
+      <table class="btable">
+        <thead>
+          <tr><th>politician</th><th>chamber</th><th>trades</th><th>tickers</th><th>buy / sell</th><th>median lag</th><th style="text-align:right">edge vs S&amp;P</th></tr>
+        </thead>
+        <tbody id="traders"></tbody>
+      </table>
+      <div class="src-note" id="src"></div>
+    </section>
+
+  </section><!-- /view-congress -->
+
+  <!-- ============ VIEW: REFERENCE ATLAS ============ -->
+  <section id="view-atlas" class="view" role="tabpanel" hidden>
+
+    <div class="ribbon" id="at-rib"></div>
+
+    <!-- SIGNATURE: the relational path walked through the knowledge base -->
+    <div class="at-trail" id="at-trail" aria-label="relational path">
+      <span class="at-seed">trail</span>
+    </div>
+
+    <div class="grid" style="margin-top:16px">
+      <aside class="rail">
+        <section class="card">
+          <div class="card-hd"><h2>Schema</h2><span class="hint">3 anchors · joined by id</span></div>
+          <div id="at-schema"></div>
+        </section>
+      </aside>
+
+      <main class="card">
+        <div class="card-hd">
+          <h2 id="at-title">Reference atlas</h2>
+          <span class="hint" id="at-sub">relational knowledge base</span>
+        </div>
+
+        <div class="at-toolbar">
+          <label class="at-search">
+            <span class="mag" aria-hidden="true">⌕</span>
+            <input id="at-q" type="search" placeholder="filter rows…" aria-label="Filter rows in this table" autocomplete="off" />
+          </label>
+          <span class="at-rowcount" id="at-count">—</span>
+          <button class="at-btn" id="at-sqlbtn" aria-expanded="false">SQL</button>
+        </div>
+
+        <div class="at-sql" id="at-sqlpanel">
+          <textarea id="at-sqltext" spellcheck="false" placeholder="SELECT m.full_name, c.committee FROM member_committees c JOIN members m USING(bioguide_id) LIMIT 50"></textarea>
+          <div class="at-sql-bar">
+            <span class="at-sql-hint">Read-only query against the live file. ⌘/Ctrl+↵ to run. Try <code>SELECT m.full_name, COUNT(*) n FROM member_committees c JOIN members m USING(bioguide_id) GROUP BY 1 ORDER BY 2 DESC</code></span>
+            <button class="at-btn" id="at-runsql">Run</button>
+          </div>
+        </div>
+
+        <div id="at-body"></div>
+        <div id="at-pager"></div>
+      </main>
+    </div>
+
+  </section><!-- /view-atlas -->
+
+  <footer>
+    <span>QUIVER // DESK · mock data for design review</span>
+    <span id="m-foot">—</span>
+  </footer>
+
+</div>
+
+<!-- ============ TRADER DETAIL DRAWER ============ -->
+<div id="backdrop" class="backdrop" hidden></div>
+<aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-label="Politician trade history" hidden></aside>
+
+<script>
+/* ============ MOCK STATE (schema-faithful; richer than the degenerate live DB) ============ */
+const CFG = {
+  buy_threshold: 0.30,
+  max_position_usd: 50,
+  caps: { spend: 200, trades: 5, positions: 15 },
+};
+
+const PORTFOLIO = 1000;
+const USED = { spend: 100, trades: 4, positions: 12 };
+
+const SIGNALS = [
+  { key:'congress', sym:'cng', color:'#9B8CFF', desc:'Congressional disclosures — recency-weighted net buy/sell $', w:1.0 },
+  { key:'insiders', sym:'ins', color:'#FF8A3D', desc:'SEC Form-4 insiders — net flow, cluster-buy boost',          w:1.0 },
+  { key:'gov',      sym:'gov', color:'#5BC8A0', desc:'Federal contract awards + lobbying (down-weighted)',          w:0.5 },
+  { key:'attention',sym:'att', color:'#4DA8C7', desc:'WSB + Wikipedia momentum, short-volume contrarian',           w:0.5 },
+];
+const SIGMAP = Object.fromEntries(SIGNALS.map(s=>[s.key,s]));
+
+// ranked names (buys/watch), then held/exit names. value = composite in [-1,1].
+const SCORES = [
+  { tk:'RTX',  comp: 0.82, sub:{gov:0.91, congress:0.44, insiders:0.30, attention:-0.05}, price:118.40 },
+  { tk:'LMT',  comp: 0.74, sub:{gov:0.88, congress:0.51, insiders:0.10, attention:-0.12}, price:466.20 },
+  { tk:'PLTR', comp: 0.69, sub:{attention:0.81, gov:0.62, congress:0.33, insiders:0.04}, price:24.90, held:true },
+  { tk:'DKL',  comp: 0.58, sub:{insiders:0.97, congress:0.12, gov:0.0, attention:0.20}, price:49.11 },
+  { tk:'TXO',  comp: 0.51, sub:{insiders:0.83, attention:0.31, congress:0.0, gov:0.0}, price:12.58 },
+  { tk:'FAC',  comp: 0.47, sub:{insiders:0.72, congress:0.18, gov:0.0, attention:0.0}, price:14.86 },
+  { tk:'KNOP', comp: 0.41, sub:{insiders:0.66, attention:0.22, congress:0.0, gov:0.0}, price:10.31 },
+  { tk:'LFTO', comp: 0.34, sub:{insiders:0.58, congress:0.14, gov:0.0, attention:0.0}, price:27.51 },
+  // ---- below buy line ----
+  { tk:'FONR', comp: 0.22, sub:{insiders:0.40, attention:0.10, congress:0.0, gov:0.0}, price:18.20, watch:true },
+  { tk:'HWKE', comp: 0.16, sub:{insiders:0.31, congress:0.0, gov:0.0, attention:0.0}, price:6.05, watch:true },
+  // ---- exits (held, score fell) ----
+  { tk:'SOFI', comp:-0.18, sub:{attention:-0.22, congress:0.0, insiders:-0.10, gov:0.0}, price:8.40, held:true, exit:true },
+  { tk:'RIOT', comp:-0.42, sub:{attention:-0.55, insiders:-0.30, congress:0.0, gov:0.0}, price:9.80, held:true, exit:true },
+];
+
+const ORDERS = [
+  { t:'14:32:07', tk:'RTX',  side:'buy',  qty:0.42, usd:50.00, status:'submitted', reason:'composite 0.82 > buy 0.30' },
+  { t:'14:32:07', tk:'LMT',  side:'buy',  qty:0.10, usd:50.00, status:'submitted', reason:'composite 0.74 > buy 0.30' },
+  { t:'14:32:08', tk:'SOFI', side:'sell', qty:6.0,  usd:50.40, status:'submitted', reason:'composite -0.18 < exit -0.10' },
+  { t:'14:32:08', tk:'RIOT', side:'sell', qty:5.0,  usd:49.00, status:'submitted', reason:'stop-loss: 9.80 <= 12.40*(1-0.15)' },
+  { t:'14:32:09', tk:'PLTR', side:'buy',  qty:0.0,  usd:50.00, status:'rejected',  reason:'already held — v1 buys new names only' },
+  { t:'14:32:09', tk:'DKL',  side:'buy',  qty:0.0,  usd:50.00, status:'rejected',  reason:'insufficient room/notional ($0.91)' },
+];
+
+/* ============ HELPERS ============ */
+// thermal ramp: composite [-1,1] -> color. cold-deep .. cold .. slate .. hot .. hot
+function lerp(a,b,t){ return a+(b-a)*t; }
+function hex(c){ return '#'+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join(''); }
+function mix(c1,c2,t){ return [0,1,2].map(i=>lerp(c1[i],c2[i],t)); }
+const COLD=[53,107,134], COLDB=[77,168,199], SLATE=[91,107,120], HOT=[255,138,61], HOTB=[184,94,38];
+function thermal(c){
+  c=Math.max(-1,Math.min(1,c));
+  if(c>=0){ const t=c; return c<0.5 ? mix(SLATE,HOT,t/0.5) : mix(HOT,[255,178,110],(t-0.5)/0.5); }
+  const t=-c; return t<0.5 ? mix(SLATE,COLDB,t/0.5) : mix(COLDB,COLD,(t-0.5)/0.5);
+}
+const fmt = (n,d=2)=> (n>=0?'+':'') + n.toFixed(d);
+
+/* ============ RENDER: METERS ============ */
+const meterEl = document.getElementById('meters');
+const meterDefs = [
+  { label:'Daily spend',     val:USED.spend,     cap:CFG.caps.spend,     unit:'$' },
+  { label:'Trades today',    val:USED.trades,    cap:CFG.caps.trades,    unit:''  },
+  { label:'Open positions',  val:USED.positions, cap:CFG.caps.positions, unit:''  },
+  { label:'Max per name',    val:CFG.max_position_usd, cap:CFG.max_position_usd, unit:'$', fixed:true },
+];
+meterDefs.forEach((m,i)=>{
+  const pct = m.cap ? m.val/m.cap : 0;
+  const cls = m.fixed ? 'ok' : pct>=0.8 ? 'hot' : pct>=0.5 ? 'warn' : 'ok';
+  const row = document.createElement('div');
+  row.className='meter-row';
+  row.style.animationDelay = (0.05*i)+'s';
+  row.innerHTML =
+    `<div class="meter-top">
+       <span class="meter-label">${m.label}</span>
+       <span class="meter-val">${m.unit}${m.fixed?m.val.toFixed(0):(m.unit==='$'?m.val.toFixed(0):m.val)}<span class="cap"> / ${m.unit}${m.cap}</span></span>
+     </div>
+     <div class="track"><div class="fill ${cls}" data-w="${(m.fixed?100:pct*100).toFixed(0)}"></div></div>`;
+  meterEl.appendChild(row);
+});
+
+document.getElementById('m-pv').textContent = 'port $'+PORTFOLIO.toLocaleString();
+
+/* ============ RENDER: LEGEND ============ */
+const legendEl = document.getElementById('legend');
+SIGNALS.forEach((s,i)=>{
+  const it=document.createElement('div');
+  it.className='legend-item';
+  it.style.animationDelay=(0.25+0.05*i)+'s';
+  it.innerHTML =
+    `<span class="legend-tag">${s.sym}</span>
+     <div>
+       <div class="legend-name">${s.key}<span class="legend-weight">w ${s.w.toFixed(1)}</span></div>
+       <div class="legend-desc">${s.desc}</div>
+     </div>`;
+  legendEl.appendChild(it);
+});
+
+/* ============ RENDER: TAPE ============ */
+const tape = document.getElementById('tape');
+let rank=0, insertedBuyline=false, insertedExit=false, delay=0.3;
+
+SCORES.forEach((s)=>{
+  // section dividers
+  if(s.watch && !insertedBuyline){
+    insertedBuyline=true;
+    const d=document.createElement('div');
+    d.className='buyline';
+    d.textContent='— below buy threshold '+fmt(CFG.buy_threshold)+' · watch only —';
+    tape.appendChild(d);
+  }
+  if(s.exit && !insertedExit){
+    insertedExit=true;
+    const d=document.createElement('div');
+    d.className='divider-label';
+    d.textContent='exits · held names, score fell';
+    tape.appendChild(d);
+  }
+  if(!s.exit) rank++;
+
+  const c=thermal(s.comp);
+  const col=hex(c);
+  const wpct=Math.abs(s.comp)*50; // half-width max
+  const note = s.exit ? `<span class="tk-note exit">▼ sell</span>`
+            : s.held ? `<span class="tk-note hold">held</span>`
+            : s.watch ? `<span class="tk-note">watch</span>`
+            : `<span class="tk-note" style="color:${col}">buy</span>`;
+
+  const subs = SIGNALS.map(sg=>{
+    const v = s.sub[sg.key] ?? 0;
+    const zero = Math.abs(v)<0.001;
+    const dim = zero ? ' sub-dim' : '';
+    const vc = zero ? 'var(--muted-2)' : hex(thermal(v));
+    const disp = zero ? '·' : `${v>=0?'':'−'}${Math.abs(v).toFixed(2).slice(1)}`;
+    return `<div class="sub${dim}" title="${sg.key} ${fmt(v)}">
+              <span class="sub-k">${sg.sym}</span>
+              <span class="sub-v" style="color:${vc}">${disp}</span>
+            </div>`;
+  }).join('');
+
+  const row=document.createElement('div');
+  row.className='row'+(s.held?' held':'');
+  row.tabIndex=0;
+  row.style.animationDelay=delay+'s'; delay+=0.045;
+  row.innerHTML =
+    `<span class="rank">${s.exit?'··':String(rank).padStart(2,'0')}</span>
+     <div class="tk"><span class="tk-sym">${s.tk}</span>${note}</div>
+     <span class="score" style="color:${col}">${fmt(s.comp)}</span>
+     <div class="bar">
+       <div class="bar-fill ${s.comp>=0?'pos':'neg'}" data-w="${wpct}" style="background:linear-gradient(${s.comp>=0?'90':'270'}deg, ${hex(thermal(s.comp*0.3))}, ${col})"></div>
+       <div class="bar-cap" style="${s.comp>=0?'left':'right'}:calc(50% + ${wpct}% - 1px); background:${col}"></div>
+     </div>
+     <div class="subs">${subs}</div>`;
+  tape.appendChild(row);
+});
+
+/* ============ RENDER: BLOTTER ============ */
+const blot=document.getElementById('blotter');
+ORDERS.forEach((o,i)=>{
+  const tr=document.createElement('tr');
+  tr.innerHTML =
+    `<td class="b-time">${o.t}</td>
+     <td class="b-sym">${o.tk}</td>
+     <td class="b-side ${o.side}">${o.side.toUpperCase()}</td>
+     <td>${o.qty.toFixed(2)}</td>
+     <td>$${o.usd.toFixed(2)}</td>
+     <td><span class="pill ${o.status}">${o.status}</span></td>
+     <td class="b-reason">${o.reason}</td>`;
+  blot.appendChild(tr);
+});
+
+/* ============ META + ANIMATE FILLS ============ */
+document.getElementById('m-run').textContent='#1 · 14:32 UTC';
+document.getElementById('m-foot').textContent='12 scored · 4 orders live · 2 rejected by rails';
+
+// kick the width transitions after first paint
+requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  document.querySelectorAll('.fill').forEach(f=> f.style.width=f.dataset.w+'%');
+  document.querySelectorAll('.bar-fill').forEach(b=> b.style.width=b.dataset.w+'%');
+}));
+
+/* ================= CONGRESS TAB ================= */
+/* Live pull from Quiver `congresstrading` (quiverquant API), aggregated 2026-06-18. */
+const CONGRESS = {"summary":{"window_start":"2025-07-01","window_end":"2026-06-16","reps":60,"tickers":398,"trades":1000,"buys":476,"sells":524,"party":{"R":532,"D":433,"I":35},"house":500,"senate":500},"top_tickers":[{"ticker":"MSFT","trades":27,"pols":14,"buys":13,"sells":14,"edge":-23.4},{"ticker":"AAPL","trades":19,"pols":13,"buys":6,"sells":13,"edge":2.8},{"ticker":"NVDA","trades":17,"pols":10,"buys":5,"sells":12,"edge":1.6},{"ticker":"GOOGL","trades":13,"pols":9,"buys":5,"sells":8,"edge":15.9},{"ticker":"LLY","trades":11,"pols":7,"buys":8,"sells":3,"edge":9.1},{"ticker":"TDG","trades":10,"pols":1,"buys":10,"sells":0,"edge":4.5},{"ticker":"FLEX","trades":9,"pols":1,"buys":0,"sells":9,"edge":37.4},{"ticker":"INTU","trades":9,"pols":6,"buys":3,"sells":6,"edge":-50.7},{"ticker":"UNH","trades":9,"pols":5,"buys":5,"sells":4,"edge":19.6},{"ticker":"ADBE","trades":8,"pols":3,"buys":5,"sells":3,"edge":-42.8},{"ticker":"AMD","trades":8,"pols":4,"buys":8,"sells":0,"edge":91.3}],"top_politicians":[{"name":"John Boozman","party":"R","chamber":"Senate","trades":196,"tickers":95,"buys":110,"sells":86,"edge":4.8,"lag":24},{"name":"Gilbert Cisneros","party":"D","chamber":"House","trades":194,"tickers":119,"buys":107,"sells":87,"edge":-0.6,"lag":24},{"name":"Markwayne Mullin","party":"R","chamber":"Senate","trades":111,"tickers":61,"buys":69,"sells":42,"edge":18.3,"lag":26},{"name":"April Mcclain Delaney","party":"D","chamber":"House","trades":76,"tickers":24,"buys":34,"sells":42,"edge":1.7,"lag":19},{"name":"Shelley Moore Capito","party":"R","chamber":"Senate","trades":49,"tickers":29,"buys":11,"sells":38,"edge":-7.9,"lag":17},{"name":"Josh Gottheimer","party":"D","chamber":"House","trades":45,"tickers":37,"buys":18,"sells":27,"edge":1.2,"lag":30},{"name":"Angus King","party":"I","chamber":"Senate","trades":35,"tickers":26,"buys":23,"sells":12,"edge":14.9,"lag":28},{"name":"Sheldon Whitehouse","party":"D","chamber":"Senate","trades":34,"tickers":22,"buys":3,"sells":31,"edge":2.5,"lag":25},{"name":"David J. Taylor","party":"R","chamber":"House","trades":29,"tickers":15,"buys":18,"sells":11,"edge":3.1,"lag":10},{"name":"Maria Elvira Salazar","party":"R","chamber":"House","trades":26,"tickers":15,"buys":21,"sells":5,"edge":4.6,"lag":21}],"recent":[{"name":"Matthew Robert Van Epps","party":"R","chamber":"House","ticker":"IBM","side":"sell","range":"1,001-15,000","traded":"06-16","disclosed":"06-17","lag":1},{"name":"Matthew Robert Van Epps","party":"R","chamber":"House","ticker":"TPR","side":"sell","range":"15,001-50,000","traded":"06-16","disclosed":"06-17","lag":1},{"name":"John Boozman","party":"R","chamber":"Senate","ticker":"JMBS","side":"buy","range":"1,001-15,000","traded":"05-27","disclosed":"06-16","lag":20},{"name":"Richard W. Allen","party":"R","chamber":"House","ticker":"AXP","side":"buy","range":"1,001-15,000","traded":"05-08","disclosed":"06-16","lag":39},{"name":"Richard W. Allen","party":"R","chamber":"House","ticker":"TSM","side":"buy","range":"1,001-15,000","traded":"05-08","disclosed":"06-16","lag":39},{"name":"Jonathan Jackson","party":"D","chamber":"House","ticker":"MSFT","side":"sell","range":"15,001-50,000","traded":"05-12","disclosed":"06-16","lag":35},{"name":"John Boozman","party":"R","chamber":"Senate","ticker":"XFIV","side":"buy","range":"50,001-100,000","traded":"05-13","disclosed":"06-16","lag":34},{"name":"David J. Taylor","party":"R","chamber":"House","ticker":"KR","side":"buy","range":"1,001-15,000","traded":"06-05","disclosed":"06-12","lag":7},{"name":"Julie Johnson","party":"D","chamber":"House","ticker":"ABT","side":"sell","range":"1,001-15,000","traded":"05-12","disclosed":"06-12","lag":31},{"name":"Julie Johnson","party":"D","chamber":"House","ticker":"ACN","side":"sell","range":"1,001-15,000","traded":"05-12","disclosed":"06-12","lag":31},{"name":"David J. Taylor","party":"R","chamber":"House","ticker":"AEP","side":"buy","range":"1,001-15,000","traded":"06-05","disclosed":"06-12","lag":7},{"name":"Gary Peters","party":"D","chamber":"Senate","ticker":"KHC","side":"buy","range":"1,001-15,000","traded":"05-21","disclosed":"06-11","lag":21},{"name":"Mike Kelly","party":"R","chamber":"House","ticker":"CMCSA","side":"sell","range":"1,001-15,000","traded":"05-07","disclosed":"06-11","lag":35},{"name":"Mike Kelly","party":"R","chamber":"House","ticker":"BMY","side":"sell","range":"15,001-50,000","traded":"05-07","disclosed":"06-11","lag":35},{"name":"John Mcguire","party":"R","chamber":"House","ticker":"META","side":"buy","range":"1,001-15,000","traded":"06-04","disclosed":"06-10","lag":6},{"name":"John Mcguire","party":"R","chamber":"House","ticker":"DELL","side":"sell","range":"1,001-15,000","traded":"06-04","disclosed":"06-10","lag":6}]};
+
+const MO = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const mdy = (s)=>{ const [m,d]=s.split('-'); return MO[+m]+' '+(+d); };  // "06-04" -> "Jun 4"
+const kAmt = (r)=> r.split('-').map(p=>{ const n=+p.replace(/,/g,''); return n>=1e6?(n/1e6).toFixed(0)+'M':(n/1e3).toFixed(0)+'k'; }).join('–');
+const AMBER=[240,180,60], M2=[84,96,107];
+const edgeNorm = (e)=> Math.max(-1, Math.min(1, e/40));  // perf -> thermal domain
+const sideLabel = { buy:'▲ buy', sell:'▼ sell', exch:'⇄ exch' };
+
+function renderCongress(){
+  const s = CONGRESS.summary;
+
+  /* ---- ribbon ---- */
+  const buyPct = s.buys/(s.buys+s.sells)*100;
+  document.getElementById('rib').innerHTML =
+    `<div class="rib"><div class="rib-k">window</div><div class="rib-v">12 mo <small>to Jun '26</small></div></div>
+     <div class="rib"><div class="rib-k">politicians</div><div class="rib-v">${s.reps}</div></div>
+     <div class="rib"><div class="rib-k">tickers</div><div class="rib-v">${s.tickers}</div></div>
+     <div class="rib"><div class="rib-k">filings</div><div class="rib-v">${s.trades.toLocaleString()}</div></div>
+     <div class="rib grow">
+       <div class="rib-k">buy / sell flow</div>
+       <div class="split"><div class="seg-b" style="width:${buyPct}%"></div><div class="seg-s" style="width:${100-buyPct}%"></div></div>
+       <div class="split-leg"><span class="lg-b">▲ ${s.buys} bought</span><span class="lg-s">▼ ${s.sells} sold</span></div>
+     </div>
+     <div class="rib"><div class="rib-k">by party</div>
+       <div class="rib-v" style="display:flex;gap:7px;margin-top:6px">
+         <span class="pty">R</span><small style="align-self:center">${s.party.R}</small>
+         <span class="pty">D</span><small style="align-self:center">${s.party.D}</small>
+         <span class="pty">I</span><small style="align-self:center">${s.party.I}</small>
+       </div>
+     </div>`;
+
+  /* ---- most-traded leaderboard ---- */
+  const maxTrades = CONGRESS.top_tickers[0].trades;
+  document.getElementById('lb').innerHTML = CONGRESS.top_tickers.map((t,i)=>{
+    const ec = hex(thermal(edgeNorm(t.edge)));
+    return `<div class="lb-row reveal" style="animation-delay:${0.04*i}s">
+      <div class="lb-tk">${t.ticker}</div>
+      <div>
+        <div class="lb-meta">${t.pols} members · <span class="lg-b">${t.buys}B</span> / <span class="lg-s">${t.sells}S</span></div>
+        <div class="lb-bar"><i data-w="${(t.trades/maxTrades*100).toFixed(0)}"></i></div>
+      </div>
+      <div class="edge" style="color:${ec}" title="avg trade return vs S&P 500">${fmt(t.edge,1)}%</div>
+    </div>`;
+  }).join('');
+
+  /* ---- disclosures feed ---- */
+  document.getElementById('feed').innerHTML = CONGRESS.recent.map((r,i)=>{
+    const lt = Math.min(1, r.lag/45);
+    const lc = hex(mix(M2, AMBER, lt));
+    return `<div class="fd-row reveal clickable" data-name="${r.name}" tabindex="0" role="button" aria-label="View all trades by ${r.name}" style="animation-delay:${0.03*i}s">
+      <span class="pty" title="${r.party}">${r.party}</span>
+      <div>
+        <div class="fd-name">${r.name}</div>
+        <div class="fd-sub">${r.chamber}</div>
+      </div>
+      <div class="fd-act">
+        <div class="fd-act-top"><span class="side ${r.side}">${sideLabel[r.side]}</span><span class="fd-tk">${r.ticker}</span></div>
+        <div class="fd-amt">$${kAmt(r.range)}</div>
+      </div>
+      <div class="fd-lag">
+        <div class="fd-dates"><b>${mdy(r.traded)}</b> → ${mdy(r.disclosed)} · ${r.lag}d</div>
+        <div class="lagtrack"><i data-w="${(lt*100).toFixed(0)}" style="background:${lc}"></i><span class="limit"></span></div>
+      </div>
+    </div>`;
+  }).join('');
+
+  /* ---- top traders ---- */
+  document.getElementById('traders').innerHTML = CONGRESS.top_politicians.map((p,i)=>{
+    const n = edgeNorm(p.edge), ec = hex(thermal(n)), w = Math.abs(n)*50;
+    return `<tr class="reveal clickable" data-name="${p.name}" tabindex="0" role="button" aria-label="View all trades by ${p.name}" style="animation-delay:${0.03*i}s">
+      <td class="b-sym" style="font-family:var(--ui);font-weight:600;font-size:13.5px">
+        <span class="pty" style="margin-right:8px">${p.party}</span>${p.name} <span class="chev">›</span></td>
+      <td class="b-reason">${p.chamber}</td>
+      <td>${p.trades}</td>
+      <td>${p.tickers}</td>
+      <td class="lean"><span class="lg-b">${p.buys}</span> / <span class="lg-s">${p.sells}</span></td>
+      <td>${p.lag}d</td>
+      <td><div class="tr-edge">
+        <span class="bar2"><i class="${p.edge>=0?'pos':'neg'}" data-w="${w}" style="background:${ec}"></i></span>
+        <span class="tr-num" style="color:${ec}">${fmt(p.edge,1)}%</span>
+      </div></td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('src').textContent =
+    `Source: Quiver Quantitative · congresstrading · ${s.trades.toLocaleString()} filings · ${s.window_start} → ${s.window_end} · pulled 2026-06-18`;
+
+  // kick widths after layout
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    document.querySelectorAll('#view-congress [data-w]').forEach(el=> el.style.width = el.dataset.w+'%');
+  }));
+}
+
+/* ---- tab switching (lazy render) ---- */
+const tabBtns = document.querySelectorAll('.tab');
+const VIEWS = {
+  signals: document.getElementById('view-signals'),
+  congress: document.getElementById('view-congress'),
+  atlas: document.getElementById('view-atlas'),
+};
+let congressDone = false, atlasDone = false;
+tabBtns.forEach(btn=> btn.addEventListener('click', ()=>{
+  const v = btn.dataset.view;
+  tabBtns.forEach(b=> b.setAttribute('aria-selected', String(b===btn)));
+  Object.entries(VIEWS).forEach(([k,el])=> el.hidden = (k!==v));
+  if(v==='congress' && !congressDone){ renderCongress(); congressDone = true; }
+  if(v==='atlas' && !atlasDone){ openAtlas(); atlasDone = true; }
+}));
+
+/* ================= TRADER DETAIL DRAWER ================= */
+/* Full per-politician trade history, live Quiver `congresstrading` pull (2026-06-18). */
+const POLITICIAN_TRADES = {"Matthew Robert Van Epps":[{"k":"IBM","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":-8.5},{"k":"TPR","s":"s","a":"15k-50k","d":"2026-06-16","r":"2026-06-17","l":1,"e":-2.3},{"k":"INTC","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":13.0},{"k":"META","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":-3.7},{"k":"NVDA","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":0.9},{"k":"LUV","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":2.0},{"k":"MSFT","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":-4.4},{"k":"GOOGL","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":-2.2},{"k":"AMZN","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":-1.3},{"k":"AAPL","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":-0.7},{"k":"XOM","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":-3.3},{"k":"GE","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":2.6},{"k":"GEV","s":"s","a":"1k-15k","d":"2026-06-16","r":"2026-06-17","l":1,"e":12.4}],"David J. Taylor":[{"k":"AEP","s":"b","a":"1k-15k","d":"2026-06-05","r":"2026-06-12","l":7,"e":-1.7},{"k":"AMZN","s":"s","a":"1k-15k","d":"2026-06-05","r":"2026-06-12","l":7,"e":-3.0},{"k":"GOOGL","s":"b","a":"1k-15k","d":"2026-06-05","r":"2026-06-12","l":7,"e":-2.7},{"k":"LRCX","s":"s","a":"1k-15k","d":"2026-06-05","r":"2026-06-12","l":7,"e":29.5},{"k":"KR","s":"b","a":"1k-15k","d":"2026-06-05","r":"2026-06-12","l":7,"e":-10.2},{"k":"AMGN","s":"b","a":"1k-15k","d":"2026-06-05","r":"2026-06-12","l":7,"e":-5.4},{"k":"T","s":"b","a":"1k-15k","d":"2026-06-05","r":"2026-06-12","l":7,"e":-3.5},{"k":"GOOGL","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":-9.5},{"k":"T","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":-8.5},{"k":"MEDP","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":7.8},{"k":"MEDP","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":7.8},{"k":"PH","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":9.8},{"k":"HD","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":11.5},{"k":"GOOGL","s":"s","a":"15k-50k","d":"2026-05-15","r":"2026-05-28","l":13,"e":-9.5},{"k":"T","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":-8.5},{"k":"AAPL","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":-2.5},{"k":"AAPL","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":-2.5},{"k":"HD","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":11.5},{"k":"PH","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-05-28","l":13,"e":9.8},{"k":"LRCX","s":"s","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":48.5},{"k":"PG","s":"b","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":-2.5},{"k":"HD","s":"s","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":-3.7},{"k":"PG","s":"b","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":-2.5},{"k":"LRCX","s":"s","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":48.5},{"k":"AVGO","s":"s","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":-6.5},{"k":"HD","s":"b","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":-3.7},{"k":"AVGO","s":"s","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":-6.5},{"k":"V","s":"b","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":1.7},{"k":"PGR","s":"b","a":"1k-15k","d":"2026-04-27","r":"2026-05-07","l":10,"e":-4.1}],"James E. Banks":[{"k":"PTON","s":"s","a":"1k-15k","d":"2026-06-05","r":"2026-06-07","l":2,"e":-3.2},{"k":"SBUX","s":"s","a":"1k-15k","d":"2026-04-15","r":"2026-04-20","l":5,"e":-5.1}],"John Mcguire":[{"k":"META","s":"b","a":"1k-15k","d":"2026-06-04","r":"2026-06-10","l":6,"e":-7.0},{"k":"DELL","s":"s","a":"1k-15k","d":"2026-06-04","r":"2026-06-10","l":6,"e":1.2},{"k":"AAPL","s":"b","a":"1k-15k","d":"2026-04-15","r":"2026-05-13","l":28,"e":4.4},{"k":"MSFT","s":"b","a":"1k-15k","d":"2026-04-15","r":"2026-05-13","l":28,"e":-15.6},{"k":"NVDA","s":"b","a":"1k-15k","d":"2026-04-15","r":"2026-05-13","l":28,"e":-2.0}],"Tim Moore":[{"k":"T","s":"b","a":"50k-100k","d":"2026-06-04","r":"2026-06-05","l":1,"e":-1.0},{"k":"T","s":"s","a":"15k-50k","d":"2026-05-21","r":"2026-06-05","l":15,"e":-12.8},{"k":"T","s":"b","a":"15k-50k","d":"2026-05-18","r":"2026-05-19","l":1,"e":-10.1},{"k":"RYCEY","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-05-19","l":12,"e":8.3},{"k":"IHG","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-05-19","l":12,"e":15.1},{"k":"HOG","s":"s","a":"50k-100k","d":"2026-04-07","r":"2026-04-28","l":21,"e":6.0},{"k":"CBRL","s":"s","a":"15k-50k","d":"2026-04-01","r":"2026-04-28","l":27,"e":52.6}],"Robert E. Latta":[{"k":"FMAO","s":"b","a":"15k-50k","d":"2026-06-04","r":"2026-06-05","l":1,"e":4.7},{"k":"FMAO","s":"b","a":"1k-15k","d":"2026-04-20","r":"2026-04-24","l":4,"e":0.4}],"Gilbert Cisneros":[{"k":"SFTBF","s":"b","a":"1k-15k","d":"2026-06-02","r":"2026-06-08","l":6,"e":-13.9},{"k":"ARQT","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":21.0},{"k":"BSX","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":-4.9},{"k":"HQY","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":-2.1},{"k":"INDB","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":3.9},{"k":"LGND","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":19.1},{"k":"COO","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":8.9},{"k":"PWP","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":-6.9},{"k":"TEL","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":3.6},{"k":"TSLA","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":-9.7},{"k":"TCBI","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":1.0},{"k":"WRB","s":"s","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":7.2},{"k":"WDAY","s":"s","a":"15k-50k","d":"2026-05-29","r":"2026-06-08","l":10,"e":-17.1},{"k":"AZO","s":"s","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":6.1},{"k":"DASH","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":9.3},{"k":"CIEN","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":-25.0},{"k":"MTSI","s":"s","a":"1k-15k","d":"2026-05-22","r":"2026-06-08","l":17,"e":-0.9},{"k":"BSX","s":"b","a":"1k-15k","d":"2026-05-19","r":"2026-06-08","l":20,"e":-22.0},{"k":"LPLA","s":"b","a":"1k-15k","d":"2026-05-19","r":"2026-06-08","l":20,"e":-0.4},{"k":"WRB","s":"s","a":"1k-15k","d":"2026-05-19","r":"2026-06-08","l":20,"e":-3.5},{"k":"CSW","s":"b","a":"1k-15k","d":"2026-05-18","r":"2026-06-08","l":21,"e":6.7},{"k":"DCO","s":"b","a":"1k-15k","d":"2026-05-18","r":"2026-06-08","l":21,"e":10.3},{"k":"STRL","s":"s","a":"15k-50k","d":"2026-05-18","r":"2026-06-08","l":21,"e":11.0},{"k":"NOVT","s":"b","a":"1k-15k","d":"2026-05-18","r":"2026-06-08","l":21,"e":1.1},{"k":"RNMBF","s":"s","a":"1k-15k","d":"2026-05-18","r":"2026-06-08","l":21,"e":-3.5},{"k":"TOELF","s":"b","a":"1k-15k","d":"2026-05-18","r":"2026-06-08","l":21,"e":50.4},{"k":"DPZ","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":3.8},{"k":"STZ","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-2.6},{"k":"APP","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-7.2},{"k":"MSFT","s":"b","a":"50k-100k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-12.3},{"k":"PLTR","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-6.8},{"k":"PYPL","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-5.8},{"k":"VRSK","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":5.9},{"k":"BR","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-6.9},{"k":"GEHCV","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":null},{"k":"MU","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":54.4},{"k":"ADBE","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-23.0},{"k":"CRWD","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":12.5},{"k":"EA","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":0.0},{"k":"IBM","s":"s","a":"15k-50k","d":"2026-05-15","r":"2026-06-08","l":24,"e":11.5},{"k":"MDT","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":2.5},{"k":"CPB","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":4.0},{"k":"TRMB","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-13.8},{"k":"FDS","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":1.8},{"k":"CAG","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-2.8},{"k":"UBER","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-5.5},{"k":"TYL","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-12.5},{"k":"CVNA","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-1.4},{"k":"CB","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-1.3},{"k":"PSKY","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":0.4},{"k":"AMD","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":24.8},{"k":"TPH","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":null},{"k":"TTD","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-15.2},{"k":"REGN","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":-15.2},{"k":"CLX","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":6.6},{"k":"ROP","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":1.1},{"k":"ABT","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":3.7},{"k":"BKNG","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-08","l":24,"e":10.8},{"k":"CIEN","s":"b","a":"1k-15k","d":"2026-05-14","r":"2026-06-08","l":25,"e":-27.5},{"k":"WRB","s":"s","a":"1k-15k","d":"2026-05-14","r":"2026-06-08","l":25,"e":2.1},{"k":"MDB","s":"s","a":"1k-15k","d":"2026-05-14","r":"2026-06-08","l":25,"e":5.1},{"k":"LPLA","s":"b","a":"1k-15k","d":"2026-05-14","r":"2026-06-08","l":25,"e":-2.1},{"k":"AMD","s":"b","a":"1k-15k","d":"2026-05-14","r":"2026-06-08","l":25,"e":18.8},{"k":"FLEX","s":"s","a":"1k-15k","d":"2026-05-14","r":"2026-06-08","l":25,"e":0.8},{"k":"MELI","s":"s","a":"1k-15k","d":"2026-05-14","r":"2026-06-08","l":25,"e":1.7},{"k":"WRB","s":"s","a":"1k-15k","d":"2026-05-13","r":"2026-06-08","l":26,"e":2.3},{"k":"STE","s":"b","a":"1k-15k","d":"2026-05-13","r":"2026-06-08","l":26,"e":-5.7},{"k":"PCVX","s":"b","a":"1k-15k","d":"2026-05-13","r":"2026-06-08","l":26,"e":-7.3},{"k":"LPLA","s":"b","a":"1k-15k","d":"2026-05-12","r":"2026-06-08","l":27,"e":-2.2},{"k":"FLEX","s":"s","a":"1k-15k","d":"2026-05-12","r":"2026-06-08","l":27,"e":2.3},{"k":"ST","s":"b","a":"1k-15k","d":"2026-05-12","r":"2026-06-08","l":27,"e":12.0},{"k":"WRB","s":"s","a":"1k-15k","d":"2026-05-12","r":"2026-06-08","l":27,"e":-0.0},{"k":"PCVX","s":"b","a":"1k-15k","d":"2026-05-12","r":"2026-06-08","l":27,"e":-7.5},{"k":"FSV","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":3.5},{"k":"THLEF","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-2.9},{"k":"GIL","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-10.3},{"k":"VLTO","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-4.9},{"k":"STE","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-1.8},{"k":"BBIO","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":1.9},{"k":"ST","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":10.2},{"k":"DASH","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":8.3},{"k":"BNPQF","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":5.1},{"k":"FLEX","s":"s","a":"50k-100k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-1.4},{"k":"W","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":43.7},{"k":"SARO","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":1.6},{"k":"BSX","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-16.1},{"k":"PRIM","s":"s","a":"1k-15k","d":"2026-05-08","r":"2026-06-08","l":31,"e":-5.0},{"k":"CTRA","s":"x","a":"1k-15k","d":"2026-05-08","r":"2026-06-08","l":31,"e":null},{"k":"PLTR","s":"s","a":"1k-15k","d":"2026-05-08","r":"2026-06-08","l":31,"e":-9.6},{"k":"WRB","s":"s","a":"1k-15k","d":"2026-05-07","r":"2026-06-08","l":32,"e":-0.9},{"k":"LPLA","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-08","l":32,"e":-8.0},{"k":"FLEX","s":"s","a":"15k-50k","d":"2026-05-07","r":"2026-06-08","l":32,"e":6.6},{"k":"FSV","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-08","l":32,"e":0.0},{"k":"ST","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-08","l":32,"e":11.5},{"k":"W","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-08","l":32,"e":32.1},{"k":"DASH","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-08","l":32,"e":-1.7},{"k":"GOOGL","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-06-08","l":34,"e":-9.7},{"k":"FN","s":"b","a":"1k-15k","d":"2026-05-04","r":"2026-06-08","l":35,"e":-24.3},{"k":"VIAV","s":"s","a":"1k-15k","d":"2026-05-04","r":"2026-06-08","l":35,"e":-12.3},{"k":"RVTY","s":"b","a":"15k-50k","d":"2026-05-04","r":"2026-06-08","l":35,"e":9.8},{"k":"STE","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":-10.2},{"k":"SSNC","s":"s","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":-10.4},{"k":"RVTY","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":10.0},{"k":"FLEX","s":"s","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":54.1},{"k":"ST","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":15.8},{"k":"DASH","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":-5.8},{"k":"W","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":32.0},{"k":"FSV","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":0.1},{"k":"LPLA","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":-12.2},{"k":"VLTO","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":-8.7},{"k":"STE","s":"b","a":"1k-15k","d":"2026-04-29","r":"2026-05-08","l":9,"e":-10.8},{"k":"BBIO","s":"b","a":"1k-15k","d":"2026-04-29","r":"2026-05-08","l":9,"e":-11.1},{"k":"SSNC","s":"s","a":"1k-15k","d":"2026-04-29","r":"2026-05-08","l":9,"e":-11.9},{"k":"GIL","s":"b","a":"1k-15k","d":"2026-04-29","r":"2026-05-08","l":9,"e":-11.9},{"k":"FLEX","s":"s","a":"1k-15k","d":"2026-04-27","r":"2026-05-08","l":11,"e":56.2},{"k":"GIL","s":"b","a":"1k-15k","d":"2026-04-27","r":"2026-05-08","l":11,"e":-13.9},{"k":"GIL","s":"b","a":"1k-15k","d":"2026-04-24","r":"2026-05-08","l":14,"e":-15.2},{"k":"SNEJF","s":"b","a":"1k-15k","d":"2026-04-24","r":"2026-05-08","l":14,"e":-3.8},{"k":"FSV","s":"b","a":"1k-15k","d":"2026-04-24","r":"2026-05-08","l":14,"e":-10.8},{"k":"HESAF","s":"s","a":"1k-15k","d":"2026-04-23","r":"2026-05-08","l":15,"e":-5.6},{"k":"FLEX","s":"s","a":"1k-15k","d":"2026-04-22","r":"2026-05-08","l":16,"e":64.4},{"k":"AMZN","s":"b","a":"1k-15k","d":"2026-04-22","r":"2026-05-08","l":16,"e":-10.3},{"k":"GIL","s":"b","a":"1k-15k","d":"2026-04-22","r":"2026-05-08","l":16,"e":-18.8},{"k":"DASH","s":"b","a":"1k-15k","d":"2026-04-15","r":"2026-05-08","l":23,"e":-11.1},{"k":"FLEX","s":"s","a":"1k-15k","d":"2026-04-15","r":"2026-05-08","l":23,"e":77.8},{"k":"MOS","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-11.2},{"k":"FTNT","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":77.1},{"k":"VRSK","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-5.7},{"k":"APP","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":0.9},{"k":"TSLA","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-1.0},{"k":"KHC","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-3.6},{"k":"UBER","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-9.2},{"k":"EPAM","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-45.8},{"k":"AMD","s":"b","a":"15k-50k","d":"2026-04-14","r":"2026-05-08","l":24,"e":101.8},{"k":"TYL","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-21.9},{"k":"CVNA","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-18.1},{"k":"CRWD","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":61.8},{"k":"DDOG","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":91.1},{"k":"UNH","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":20.9},{"k":"BR","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-21.1},{"k":"PAYC","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-4.6},{"k":"CTSH","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-34.5},{"k":"PANW","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":67.9},{"k":"OMC","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-12.6},{"k":"NVDA","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-1.6},{"k":"ADBE","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-25.6},{"k":"ACN","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-39.4},{"k":"VZ","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-7.0},{"k":"EFX","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-25.0},{"k":"LITE","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-8.4},{"k":"WDAY","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-6.2},{"k":"TTD","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-21.2},{"k":"GPN","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-9.6},{"k":"AMZN","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-10.5},{"k":"NKE","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-5.2},{"k":"CAG","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-15.2},{"k":"IBM","s":"b","a":"15k-50k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-4.9},{"k":"FISV","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-27.2},{"k":"ADP","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":3.2},{"k":"COIN","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-19.0},{"k":"CHTR","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-47.4},{"k":"CMCSA","s":"s","a":"15k-50k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-27.1},{"k":"NWS","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-6.5},{"k":"CSGP","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-28.6},{"k":"INTU","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-35.9},{"k":"PLTR","s":"b","a":"15k-50k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-14.5},{"k":"FIS","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-25.9},{"k":"LLY","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":10.4},{"k":"IP","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-5.2},{"k":"GEN","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":16.6},{"k":"FICO","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":0.4},{"k":"GDDY","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-11.8},{"k":"IT","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-19.1},{"k":"TRMB","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-35.3},{"k":"DPZ","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-21.7},{"k":"ROP","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-15.0},{"k":"PAYX","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":1.8},{"k":"DASH","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-2.4},{"k":"APO","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":12.2},{"k":"MSFT","s":"s","a":"15k-50k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-12.3},{"k":"ZTS","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-43.7},{"k":"HOOD","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":26.6},{"k":"NOW","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":0.2},{"k":"ARE","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":4.4},{"k":"BKNG","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-12.5},{"k":"JKHY","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":-26.2},{"k":"FLEX","s":"s","a":"15k-50k","d":"2026-04-13","r":"2026-05-08","l":25,"e":75.9},{"k":"SSNC","s":"s","a":"1k-15k","d":"2026-04-13","r":"2026-05-08","l":25,"e":-15.5},{"k":"VLTO","s":"b","a":"1k-15k","d":"2026-04-13","r":"2026-05-08","l":25,"e":-17.3},{"k":"DASH","s":"b","a":"1k-15k","d":"2026-04-13","r":"2026-05-08","l":25,"e":-1.1},{"k":"VLTO","s":"b","a":"1k-15k","d":"2026-04-06","r":"2026-05-08","l":32,"e":-19.6},{"k":"LPLA","s":"b","a":"1k-15k","d":"2026-04-06","r":"2026-05-08","l":32,"e":-14.4},{"k":"SSNC","s":"s","a":"15k-50k","d":"2026-04-06","r":"2026-05-08","l":32,"e":-19.2},{"k":"DASH","s":"b","a":"1k-15k","d":"2026-04-06","r":"2026-05-08","l":32,"e":-2.4}],"Tim Walberg":[{"k":"FSSL","s":"s","a":"15k-50k","d":"2026-06-01","r":"2026-06-03","l":2,"e":-0.5}],"Maria Elvira Salazar":[{"k":"BEP","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-08","l":10,"e":-3.1},{"k":"IBM","s":"b","a":"15k-50k","d":"2026-05-21","r":"2026-06-08","l":18,"e":-3.0},{"k":"IBM","s":"b","a":"15k-50k","d":"2026-05-21","r":"2026-06-08","l":18,"e":-3.0},{"k":"DDOG","s":"b","a":"1k-15k","d":"2026-05-19","r":"2026-06-08","l":20,"e":0.2},{"k":"DDOG","s":"b","a":"15k-50k","d":"2026-05-19","r":"2026-06-08","l":20,"e":0.2},{"k":"QCOM","s":"b","a":"15k-50k","d":"2026-05-13","r":"2026-06-08","l":26,"e":4.3},{"k":"QCOM","s":"b","a":"1k-15k","d":"2026-05-13","r":"2026-06-08","l":26,"e":4.3},{"k":"SHW","s":"s","a":"1k-15k","d":"2026-05-12","r":"2026-06-08","l":27,"e":1.5},{"k":"SHW","s":"s","a":"1k-15k","d":"2026-05-12","r":"2026-06-08","l":27,"e":1.5},{"k":"BIIB","s":"b","a":"1k-15k","d":"2026-05-12","r":"2026-06-08","l":27,"e":-3.9},{"k":"WHR","s":"s","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-5.5},{"k":"BIIB","s":"b","a":"50k-100k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-3.1},{"k":"WHR","s":"s","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-5.5},{"k":"BIIB","s":"b","a":"1k-15k","d":"2026-05-11","r":"2026-06-08","l":28,"e":-3.1},{"k":"CARR","s":"b","a":"15k-50k","d":"2026-05-01","r":"2026-05-08","l":7,"e":3.1},{"k":"CARR","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-05-08","l":7,"e":3.1},{"k":"URI","s":"b","a":"1k-15k","d":"2026-04-24","r":"2026-05-08","l":14,"e":6.4},{"k":"UNH","s":"b","a":"1k-15k","d":"2026-04-22","r":"2026-05-08","l":16,"e":9.1},{"k":"UNH","s":"b","a":"1k-15k","d":"2026-04-22","r":"2026-05-08","l":16,"e":9.1},{"k":"SHW","s":"b","a":"1k-15k","d":"2026-04-20","r":"2026-05-08","l":18,"e":-12.4},{"k":"SHW","s":"b","a":"15k-50k","d":"2026-04-20","r":"2026-05-08","l":18,"e":-12.4},{"k":"MSFT","s":"b","a":"15k-50k","d":"2026-04-17","r":"2026-05-08","l":21,"e":-16.6},{"k":"AMGN","s":"s","a":"15k-50k","d":"2026-04-17","r":"2026-05-08","l":21,"e":-10.9},{"k":"VOYG","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-08","l":24,"e":10.4},{"k":"CRM","s":"b","a":"15k-50k","d":"2026-04-06","r":"2026-05-08","l":32,"e":-31.3},{"k":"MRVL","s":"b","a":"15k-50k","d":"2026-04-06","r":"2026-05-08","l":32,"e":180.9}],"April Mcclain Delaney":[{"k":"HUBB","s":"b","a":"1k-15k","d":"2026-05-29","r":"2026-06-05","l":7,"e":11.7},{"k":"VIK","s":"s","a":"1k-15k","d":"2026-05-28","r":"2026-06-05","l":8,"e":7.7},{"k":"HUBB","s":"b","a":"1k-15k","d":"2026-05-28","r":"2026-06-05","l":8,"e":11.4},{"k":"TSCO","s":"s","a":"1k-15k","d":"2026-05-28","r":"2026-06-05","l":8,"e":-2.3},{"k":"CHRW","s":"b","a":"1k-15k","d":"2026-05-28","r":"2026-06-05","l":8,"e":5.6},{"k":"EME","s":"s","a":"1k-15k","d":"2026-05-28","r":"2026-06-05","l":8,"e":0.3},{"k":"MLM","s":"b","a":"1k-15k","d":"2026-05-28","r":"2026-06-05","l":8,"e":7.0},{"k":"TSCO","s":"s","a":"1k-15k","d":"2026-05-27","r":"2026-06-05","l":9,"e":-0.6},{"k":"VIK","s":"s","a":"1k-15k","d":"2026-05-27","r":"2026-06-05","l":9,"e":6.9},{"k":"TSCO","s":"s","a":"1k-15k","d":"2026-05-26","r":"2026-06-05","l":10,"e":2.3},{"k":"TSCO","s":"s","a":"1k-15k","d":"2026-05-22","r":"2026-06-05","l":14,"e":-4.2},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-05-22","r":"2026-06-05","l":14,"e":8.7},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-05-21","r":"2026-06-05","l":15,"e":8.7},{"k":"HUBB","s":"b","a":"1k-15k","d":"2026-05-21","r":"2026-06-05","l":15,"e":12.9},{"k":"ENTG","s":"b","a":"1k-15k","d":"2026-05-21","r":"2026-06-05","l":15,"e":29.0},{"k":"CHRW","s":"b","a":"1k-15k","d":"2026-05-21","r":"2026-06-05","l":15,"e":2.4},{"k":"CDW","s":"s","a":"1k-15k","d":"2026-05-19","r":"2026-06-05","l":17,"e":20.0},{"k":"CHRW","s":"s","a":"1k-15k","d":"2026-05-18","r":"2026-06-05","l":18,"e":6.9},{"k":"SCI","s":"s","a":"1k-15k","d":"2026-05-18","r":"2026-06-05","l":18,"e":-9.5},{"k":"CDW","s":"s","a":"1k-15k","d":"2026-05-18","r":"2026-06-05","l":18,"e":21.0},{"k":"TSCO","s":"s","a":"1k-15k","d":"2026-05-18","r":"2026-06-05","l":18,"e":-5.5},{"k":"TSCO","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-05","l":21,"e":-1.8},{"k":"CDW","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-05","l":21,"e":23.4},{"k":"BWXT","s":"b","a":"15k-50k","d":"2026-05-15","r":"2026-06-05","l":21,"e":-1.2},{"k":"CHRW","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-05","l":21,"e":11.0},{"k":"SCI","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-05","l":21,"e":-8.1},{"k":"SCI","s":"s","a":"1k-15k","d":"2026-05-14","r":"2026-06-05","l":22,"e":-7.5},{"k":"HUBB","s":"b","a":"15k-50k","d":"2026-05-14","r":"2026-06-05","l":22,"e":8.6},{"k":"PWR","s":"s","a":"15k-50k","d":"2026-05-14","r":"2026-06-05","l":22,"e":-9.0},{"k":"BWXT","s":"b","a":"1k-15k","d":"2026-05-14","r":"2026-06-05","l":22,"e":-3.0},{"k":"CDW","s":"s","a":"1k-15k","d":"2026-05-14","r":"2026-06-05","l":22,"e":24.5},{"k":"HUBB","s":"b","a":"1k-15k","d":"2026-05-13","r":"2026-06-05","l":23,"e":7.5},{"k":"PWR","s":"s","a":"1k-15k","d":"2026-05-13","r":"2026-06-05","l":23,"e":-9.1},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-05-13","r":"2026-06-05","l":23,"e":9.4},{"k":"SCI","s":"s","a":"1k-15k","d":"2026-05-08","r":"2026-06-05","l":28,"e":-8.3},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-05-08","r":"2026-06-05","l":28,"e":7.5},{"k":"BWXT","s":"b","a":"15k-50k","d":"2026-05-08","r":"2026-06-05","l":28,"e":-1.8},{"k":"ENTG","s":"b","a":"1k-15k","d":"2026-05-08","r":"2026-06-05","l":28,"e":12.8},{"k":"FBIN","s":"s","a":"1k-15k","d":"2026-05-07","r":"2026-06-05","l":29,"e":8.1},{"k":"BWXT","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-05","l":29,"e":-4.7},{"k":"SCI","s":"s","a":"1k-15k","d":"2026-05-07","r":"2026-06-05","l":29,"e":-10.0},{"k":"ENTG","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-05","l":29,"e":13.1},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-05","l":29,"e":4.3},{"k":"MIDD","s":"s","a":"1k-15k","d":"2026-05-07","r":"2026-06-05","l":29,"e":4.9},{"k":"MORN","s":"s","a":"1k-15k","d":"2026-05-06","r":"2026-06-05","l":30,"e":-9.7},{"k":"PKG","s":"b","a":"1k-15k","d":"2026-05-06","r":"2026-06-05","l":30,"e":1.1},{"k":"FBIN","s":"s","a":"1k-15k","d":"2026-05-06","r":"2026-06-05","l":30,"e":6.1},{"k":"MORN","s":"s","a":"1k-15k","d":"2026-05-04","r":"2026-06-05","l":32,"e":-12.0},{"k":"FBIN","s":"s","a":"1k-15k","d":"2026-05-04","r":"2026-06-05","l":32,"e":9.0},{"k":"CLH","s":"s","a":"1k-15k","d":"2026-05-01","r":"2026-06-05","l":35,"e":-11.0},{"k":"MKL","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-06-05","l":35,"e":0.5},{"k":"MIDD","s":"s","a":"1k-15k","d":"2026-05-01","r":"2026-06-05","l":35,"e":18.3},{"k":"MKL","s":"b","a":"1k-15k","d":"2026-04-30","r":"2026-05-06","l":6,"e":0.6},{"k":"CLH","s":"s","a":"1k-15k","d":"2026-04-30","r":"2026-05-06","l":6,"e":-11.7},{"k":"STE","s":"b","a":"1k-15k","d":"2026-04-30","r":"2026-05-06","l":6,"e":-11.6},{"k":"SCI","s":"s","a":"1k-15k","d":"2026-04-30","r":"2026-05-06","l":6,"e":-14.8},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-04-29","r":"2026-05-06","l":7,"e":10.7},{"k":"PKG","s":"b","a":"1k-15k","d":"2026-04-29","r":"2026-05-06","l":7,"e":3.1},{"k":"NDAQ","s":"b","a":"1k-15k","d":"2026-04-24","r":"2026-05-06","l":12,"e":-13.2},{"k":"PKG","s":"b","a":"1k-15k","d":"2026-04-24","r":"2026-05-06","l":12,"e":5.1},{"k":"CHRW","s":"s","a":"15k-50k","d":"2026-04-24","r":"2026-05-06","l":12,"e":-4.5},{"k":"FBIN","s":"s","a":"1k-15k","d":"2026-04-24","r":"2026-05-06","l":12,"e":-1.0},{"k":"PAYX","s":"s","a":"1k-15k","d":"2026-04-21","r":"2026-05-06","l":15,"e":-2.4},{"k":"VIK","s":"s","a":"1k-15k","d":"2026-04-20","r":"2026-05-06","l":16,"e":9.0},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-04-20","r":"2026-05-06","l":16,"e":-1.8},{"k":"MORN","s":"s","a":"1k-15k","d":"2026-04-17","r":"2026-05-06","l":19,"e":-21.4},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-04-17","r":"2026-05-06","l":19,"e":-0.8},{"k":"BRO","s":"s","a":"1k-15k","d":"2026-04-17","r":"2026-05-06","l":19,"e":-18.9},{"k":"PAYX","s":"s","a":"1k-15k","d":"2026-04-16","r":"2026-05-06","l":20,"e":-1.0},{"k":"TDG","s":"b","a":"15k-50k","d":"2026-04-16","r":"2026-05-06","l":20,"e":1.1},{"k":"MORN","s":"s","a":"1k-15k","d":"2026-04-16","r":"2026-05-06","l":20,"e":-21.0},{"k":"VIK","s":"s","a":"1k-15k","d":"2026-04-16","r":"2026-05-06","l":20,"e":16.2},{"k":"ENTG","s":"b","a":"1k-15k","d":"2026-04-15","r":"2026-05-06","l":21,"e":17.5},{"k":"TDG","s":"b","a":"1k-15k","d":"2026-04-15","r":"2026-05-06","l":21,"e":-3.1},{"k":"TECH","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-06","l":28,"e":-6.6},{"k":"SGI","s":"b","a":"1k-15k","d":"2026-03-31","r":"2026-04-06","l":6,"e":-10.7}],"Christian D. Menefee":[{"k":"PINS","s":"s","a":"15k-50k","d":"2026-05-28","r":"2026-06-01","l":4,"e":0.2}],"John Boozman":[{"k":"MBB","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":0.4},{"k":"CMBS","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":-0.1},{"k":"GIGB","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":0.4},{"k":"JMBS","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":0.3},{"k":"GBIL","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":0.2},{"k":"IEF","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":0.4},{"k":"TLH","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":1.4},{"k":"AGZ","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":0.4},{"k":"XFIV","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":0.1},{"k":"SCHP","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":-0.7},{"k":"XTWO","s":"b","a":"1k-15k","d":"2026-05-27","r":"2026-06-16","l":20,"e":-0.0},{"k":"ALB","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-16","l":32,"e":-12.1},{"k":"PLTR","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-16","l":32,"e":-6.8},{"k":"XFIV","s":"b","a":"50k-100k","d":"2026-05-13","r":"2026-06-16","l":34,"e":-1.0},{"k":"GIGB","s":"b","a":"1k-15k","d":"2026-05-13","r":"2026-06-16","l":34,"e":-0.4},{"k":"DVN","s":"b","a":"1k-15k","d":"2026-04-09","r":"2026-05-08","l":29,"e":-23.2},{"k":"CEG","s":"b","a":"1k-15k","d":"2026-04-02","r":"2026-05-08","l":36,"e":-12.7},{"k":"TBLL","s":"s","a":"1k-15k","d":"2026-04-02","r":"2026-05-08","l":36,"e":-14.0},{"k":"SPYM","s":"b","a":"1k-15k","d":"2026-03-20","r":"2026-04-14","l":25,"e":0.2},{"k":"TPYP","s":"s","a":"1k-15k","d":"2026-03-20","r":"2026-04-14","l":25,"e":-16.9},{"k":"VEA","s":"b","a":"1k-15k","d":"2026-03-19","r":"2026-04-14","l":26,"e":-0.7},{"k":"JNJ","s":"s","a":"1k-15k","d":"2026-03-19","r":"2026-04-14","l":26,"e":-17.4},{"k":"NVDA","s":"b","a":"1k-15k","d":"2026-03-19","r":"2026-04-14","l":26,"e":3.5},{"k":"FTGC","s":"b","a":"1k-15k","d":"2026-03-19","r":"2026-04-14","l":26,"e":-17.4},{"k":"BBEU","s":"s","a":"15k-50k","d":"2026-03-19","r":"2026-04-14","l":26,"e":-4.4},{"k":"ARES","s":"b","a":"1k-15k","d":"2026-03-13","r":"2026-04-14","l":32,"e":14.9},{"k":"MSFT","s":"b","a":"1k-15k","d":"2026-03-05","r":"2026-04-14","l":40,"e":-18.4},{"k":"AMAT","s":"s","a":"1k-15k","d":"2026-02-27","r":"2026-03-06","l":7,"e":60.5},{"k":"NTAP","s":"b","a":"1k-15k","d":"2026-02-27","r":"2026-03-06","l":7,"e":51.9},{"k":"PG","s":"s","a":"1k-15k","d":"2026-02-26","r":"2026-03-06","l":8,"e":-16.0},{"k":"KR","s":"b","a":"1k-15k","d":"2026-02-26","r":"2026-03-06","l":8,"e":-22.1},{"k":"UNP","s":"s","a":"1k-15k","d":"2026-02-19","r":"2026-03-06","l":15,"e":-10.4},{"k":"ADBE","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-06","l":21,"e":-36.4},{"k":"MSFT","s":"b","a":"1k-15k","d":"2026-02-13","r":"2026-03-06","l":21,"e":-16.2},{"k":"XTWO","s":"b","a":"15k-50k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-9.5},{"k":"JMBS","s":"s","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-9.9},{"k":"TLH","s":"b","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-9.6},{"k":"MBB","s":"s","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-9.4},{"k":"AGZ","s":"s","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-9.2},{"k":"SHY","s":"s","a":"15k-50k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-9.3},{"k":"DBLEX","s":"s","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":null},{"k":"UBER","s":"b","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-12.1},{"k":"EMB","s":"b","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-8.2},{"k":"CMBS","s":"b","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-9.9},{"k":"GIGB","s":"b","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-9.4},{"k":"IEF","s":"b","a":"1k-15k","d":"2026-02-06","r":"2026-03-06","l":28,"e":-10.0},{"k":"OMC","s":"s","a":"1k-15k","d":"2026-01-29","r":"2026-02-15","l":17,"e":-11.7},{"k":"ETN","s":"b","a":"1k-15k","d":"2026-01-29","r":"2026-02-15","l":17,"e":11.6},{"k":"UNP","s":"s","a":"1k-15k","d":"2026-01-29","r":"2026-02-15","l":17,"e":3.6},{"k":"FISV","s":"s","a":"1k-15k","d":"2026-01-29","r":"2026-02-15","l":17,"e":-32.8},{"k":"IVW","s":"s","a":"1k-15k","d":"2026-01-29","r":"2026-02-15","l":17,"e":2.6},{"k":"PYPL","s":"b","a":"1k-15k","d":"2026-01-29","r":"2026-02-15","l":17,"e":-28.0},{"k":"CAT","s":"b","a":"1k-15k","d":"2026-01-29","r":"2026-02-15","l":17,"e":41.0},{"k":"CVS","s":"b","a":"1k-15k","d":"2026-01-29","r":"2026-02-15","l":17,"e":24.3},{"k":"MU","s":"s","a":"1k-15k","d":"2026-01-26","r":"2026-02-15","l":20,"e":181.9},{"k":"DXCM","s":"b","a":"1k-15k","d":"2026-01-26","r":"2026-02-15","l":20,"e":-9.5},{"k":"CMBS","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-9.9},{"k":"TPYP","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":4.2},{"k":"GEM","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":11.3},{"k":"TBLL","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-8.4},{"k":"LITP","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-19.4},{"k":"MBB","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-9.6},{"k":"VNQI","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-13.6},{"k":"RNWGX","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":null},{"k":"JMBS","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-10.1},{"k":"GIGB","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-9.8},{"k":"IWM","s":"s","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":2.7},{"k":"MDY","s":"s","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":0.2},{"k":"FTGC","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":1.2},{"k":"SLV","s":"s","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-44.3},{"k":"PALL","s":"s","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-45.5},{"k":"PPLT","s":"s","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-47.5},{"k":"EIPI","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-3.0},{"k":"IVV","s":"b","a":"1k-15k","d":"2026-01-23","r":"2026-02-15","l":23,"e":-0.1},{"k":"OMC","s":"s","a":"1k-15k","d":"2026-01-15","r":"2026-02-15","l":31,"e":-18.0},{"k":"AAPL","s":"b","a":"1k-15k","d":"2026-01-15","r":"2026-02-15","l":31,"e":6.8},{"k":"V","s":"b","a":"1k-15k","d":"2026-01-15","r":"2026-02-15","l":31,"e":-7.6},{"k":"XOM","s":"b","a":"1k-15k","d":"2026-01-08","r":"2026-02-15","l":38,"e":2.8},{"k":"MU","s":"s","a":"1k-15k","d":"2026-01-08","r":"2026-02-15","l":38,"e":236.4},{"k":"LRCX","s":"s","a":"1k-15k","d":"2026-01-08","r":"2026-02-15","l":38,"e":89.2},{"k":"NFLX","s":"b","a":"1k-15k","d":"2026-01-08","r":"2026-02-15","l":38,"e":-23.1},{"k":"DIS","s":"b","a":"1k-15k","d":"2026-01-08","r":"2026-02-15","l":38,"e":-18.4},{"k":"SMCI","s":"s","a":"1k-15k","d":"2025-12-31","r":"2026-01-13","l":13,"e":-5.4},{"k":"IVW","s":"b","a":"1k-15k","d":"2025-12-31","r":"2026-01-13","l":13,"e":2.2},{"k":"KRE","s":"s","a":"1k-15k","d":"2025-12-26","r":"2026-01-13","l":18,"e":-0.6},{"k":"IJR","s":"b","a":"1k-15k","d":"2025-12-26","r":"2026-01-13","l":18,"e":8.0},{"k":"PPLT","s":"s","a":"1k-15k","d":"2025-12-24","r":"2026-01-13","l":20,"e":-33.1},{"k":"PALL","s":"s","a":"1k-15k","d":"2025-12-24","r":"2026-01-13","l":20,"e":-34.0},{"k":"SLV","s":"s","a":"1k-15k","d":"2025-12-24","r":"2026-01-13","l":20,"e":-16.9},{"k":"SPYM","s":"b","a":"15k-50k","d":"2025-12-24","r":"2026-01-13","l":20,"e":-0.4},{"k":"MSFT","s":"b","a":"1k-15k","d":"2025-12-17","r":"2026-01-13","l":27,"e":-32.6},{"k":"AAPL","s":"b","a":"1k-15k","d":"2025-12-17","r":"2026-01-13","l":27,"e":-2.4},{"k":"WFC","s":"b","a":"1k-15k","d":"2025-12-17","r":"2026-01-13","l":27,"e":-21.0},{"k":"MSI","s":"s","a":"1k-15k","d":"2025-12-17","r":"2026-01-13","l":27,"e":-6.0},{"k":"BSX","s":"s","a":"1k-15k","d":"2025-12-17","r":"2026-01-13","l":27,"e":-63.4},{"k":"SMCI","s":"b","a":"1k-15k","d":"2025-12-11","r":"2026-01-13","l":33,"e":-18.8},{"k":"TBLL","s":"s","a":"1k-15k","d":"2025-12-11","r":"2026-01-13","l":33,"e":-8.6},{"k":"ANET","s":"b","a":"1k-15k","d":"2025-12-11","r":"2026-01-13","l":33,"e":17.1},{"k":"JMBS","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-15.1},{"k":"MBB","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-14.6},{"k":"MDY","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":5.2},{"k":"IVV","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-0.2},{"k":"GIGB","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-14.8},{"k":"PYPL","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-43.6},{"k":"CMBS","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-14.7},{"k":"VEA","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":7.5},{"k":"VNQI","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-17.8},{"k":"FISV","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-35.4},{"k":"FTGC","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-9.8},{"k":"EIPI","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-5.4},{"k":"LLY","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":-10.7},{"k":"IWM","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":11.5},{"k":"TPYP","s":"s","a":"1k-15k","d":"2025-11-21","r":"2025-12-08","l":17,"e":3.7},{"k":"RNWAX","s":"s","a":"1k-15k","d":"2025-11-20","r":"2025-12-08","l":18,"e":null},{"k":"EFA","s":"s","a":"1k-15k","d":"2025-11-20","r":"2025-12-08","l":18,"e":-0.1},{"k":"WWSYX","s":"b","a":"1k-15k","d":"2025-11-20","r":"2025-12-08","l":18,"e":null},{"k":"GEM","s":"s","a":"1k-15k","d":"2025-11-20","r":"2025-12-08","l":18,"e":17.3},{"k":"CRM","s":"s","a":"1k-15k","d":"2025-11-13","r":"2025-12-08","l":25,"e":-48.0},{"k":"AMZN","s":"b","a":"1k-15k","d":"2025-11-13","r":"2025-12-08","l":25,"e":-9.3},{"k":"ANET","s":"b","a":"1k-15k","d":"2025-11-13","r":"2025-12-08","l":25,"e":18.2},{"k":"VWO","s":"b","a":"1k-15k","d":"2025-11-06","r":"2025-12-08","l":32,"e":-0.3},{"k":"VEA","s":"b","a":"1k-15k","d":"2025-11-06","r":"2025-12-08","l":32,"e":8.1},{"k":"AAXJ","s":"s","a":"1k-15k","d":"2025-11-06","r":"2025-12-08","l":32,"e":20.0},{"k":"TPYP","s":"s","a":"1k-15k","d":"2025-11-03","r":"2025-11-15","l":12,"e":11.3},{"k":"META","s":"b","a":"1k-15k","d":"2025-10-31","r":"2025-11-15","l":15,"e":-20.9},{"k":"OMC","s":"s","a":"1k-15k","d":"2025-10-31","r":"2025-11-15","l":15,"e":-12.7},{"k":"COST","s":"b","a":"1k-15k","d":"2025-10-09","r":"2025-11-15","l":37,"e":-10.4},{"k":"COLPAL","s":"s","a":"1k-15k","d":"2025-10-09","r":"2025-11-15","l":37,"e":null},{"k":"URNM","s":"s","a":"1k-15k","d":"2025-10-03","r":"2025-11-15","l":43,"e":-16.4},{"k":"EIPI","s":"b","a":"15k-50k","d":"2025-10-03","r":"2025-11-15","l":43,"e":-2.7},{"k":"FTGC","s":"b","a":"1k-15k","d":"2025-10-03","r":"2025-11-15","l":43,"e":-5.7},{"k":"LITP","s":"s","a":"1k-15k","d":"2025-10-03","r":"2025-11-15","l":43,"e":32.2},{"k":"EMLP","s":"s","a":"15k-50k","d":"2025-10-03","r":"2025-11-15","l":43,"e":0.6},{"k":"SLV","s":"s","a":"1k-15k","d":"2025-10-03","r":"2025-11-15","l":43,"e":25.3},{"k":"IQV","s":"s","a":"1k-15k","d":"2025-10-02","r":"2025-11-15","l":44,"e":-30.9},{"k":"GOOGL","s":"b","a":"15k-50k","d":"2025-09-17","r":"2025-10-10","l":23,"e":32.4},{"k":"MU","s":"s","a":"1k-15k","d":"2025-09-17","r":"2025-10-10","l":23,"e":591.4},{"k":"GBIL","s":"s","a":"1k-15k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-13.5},{"k":"SCHP","s":"b","a":"1k-15k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-15.6},{"k":"IEI","s":"b","a":"15k-50k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-15.7},{"k":"TLT","s":"s","a":"15k-50k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-17.3},{"k":"JMBS","s":"s","a":"1k-15k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-15.1},{"k":"IEF","s":"b","a":"15k-50k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-16.2},{"k":"CMBS","s":"s","a":"1k-15k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-14.8},{"k":"GIGB","s":"s","a":"1k-15k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-15.6},{"k":"AGZ","s":"s","a":"1k-15k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-14.5},{"k":"MBB","s":"s","a":"1k-15k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-14.6},{"k":"SHY","s":"b","a":"1k-15k","d":"2025-09-16","r":"2025-10-10","l":24,"e":-14.6},{"k":"ETN","s":"b","a":"1k-15k","d":"2025-09-12","r":"2025-10-10","l":28,"e":1.8},{"k":"ORCL","s":"s","a":"1k-15k","d":"2025-09-12","r":"2025-10-10","l":28,"e":-50.9},{"k":"ADBE","s":"b","a":"1k-15k","d":"2025-09-04","r":"2025-10-10","l":36,"e":-59.1},{"k":"LLY","s":"b","a":"1k-15k","d":"2025-08-22","r":"2025-09-12","l":21,"e":37.2},{"k":"NVDA","s":"b","a":"1k-15k","d":"2025-08-22","r":"2025-09-12","l":21,"e":1.3},{"k":"MU","s":"s","a":"1k-15k","d":"2025-08-22","r":"2025-09-12","l":21,"e":842.4},{"k":"ABBV","s":"s","a":"1k-15k","d":"2025-08-22","r":"2025-09-12","l":21,"e":-13.4},{"k":"EMRZX","s":"s","a":"15k-50k","d":"2025-08-14","r":"2025-09-12","l":29,"e":null},{"k":"RNWGX","s":"b","a":"15k-50k","d":"2025-08-14","r":"2025-09-12","l":29,"e":null},{"k":"LLY","s":"b","a":"1k-15k","d":"2025-08-11","r":"2025-09-12","l":32,"e":53.9},{"k":"ABBV","s":"s","a":"1k-15k","d":"2025-08-11","r":"2025-09-12","l":32,"e":-8.9},{"k":"EMRZX","s":"s","a":"15k-50k","d":"2025-08-07","r":"2025-09-12","l":36,"e":null},{"k":"RNWGX","s":"b","a":"15k-50k","d":"2025-08-07","r":"2025-09-12","l":36,"e":null},{"k":"AMD","s":"b","a":"1k-15k","d":"2025-08-07","r":"2025-09-12","l":36,"e":191.7},{"k":"SHY","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-21.2},{"k":"WWSYX","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":null},{"k":"AGZ","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-20.8},{"k":"CMBS","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-20.5},{"k":"TLT","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-21.5},{"k":"IEF","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-21.7},{"k":"JMBS","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-19.9},{"k":"SCHP","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-21.0},{"k":"TLH","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-21.3},{"k":"MBB","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-19.5},{"k":"RNWGX","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":null},{"k":"GEM","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":24.5},{"k":"VNQI","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-21.7},{"k":"EMRZX","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":null},{"k":"IVV","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-0.2},{"k":"PALL","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-14.6},{"k":"PPLT","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":7.9},{"k":"SLV","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":57.3},{"k":"VEA","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":8.7},{"k":"EMLP","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-7.3},{"k":"GIGB","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-20.7},{"k":"TBLL","s":"s","a":"15k-50k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-20.3},{"k":"EFA","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-0.7},{"k":"URNM","s":"s","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":6.7},{"k":"IEI","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":-21.9},{"k":"GEM","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":24.5},{"k":"IWM","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-12","l":42,"e":16.7},{"k":"MDLZ","s":"s","a":"1k-15k","d":"2025-07-31","r":"2025-08-06","l":6,"e":-25.6},{"k":"GD","s":"s","a":"1k-15k","d":"2025-07-31","r":"2025-08-06","l":6,"e":-5.8},{"k":"WMT","s":"b","a":"1k-15k","d":"2025-07-31","r":"2025-08-06","l":6,"e":1.6},{"k":"GE","s":"b","a":"1k-15k","d":"2025-07-31","r":"2025-08-06","l":6,"e":14.4},{"k":"JPM","s":"s","a":"1k-15k","d":"2025-07-24","r":"2025-08-06","l":13,"e":-6.1},{"k":"GIGB","s":"b","a":"1k-15k","d":"2025-07-08","r":"2025-08-06","l":29,"e":-19.7},{"k":"HYG","s":"s","a":"1k-15k","d":"2025-07-08","r":"2025-08-06","l":29,"e":-20.7}],"Josh Gottheimer":[{"k":"ABT","s":"s","a":"1k-15k","d":"2026-05-27","r":"2026-06-03","l":7,"e":3.7},{"k":"INTU","s":"s","a":"1k-15k","d":"2026-05-22","r":"2026-06-03","l":12,"e":-18.0},{"k":"LITE","s":"b","a":"1k-15k","d":"2026-05-22","r":"2026-06-03","l":12,"e":-10.9},{"k":"MU","s":"b","a":"1k-15k","d":"2026-05-21","r":"2026-06-03","l":13,"e":47.2},{"k":"MSFT","s":"s","a":"500k-1M","d":"2026-05-19","r":"2026-06-03","l":15,"e":-12.1},{"k":"ADI","s":"b","a":"1k-15k","d":"2026-05-19","r":"2026-06-03","l":15,"e":3.0},{"k":"MSFT","s":"b","a":"500k-1M","d":"2026-05-19","r":"2026-06-03","l":15,"e":-12.1},{"k":"MSFT","s":"b","a":"250k-500k","d":"2026-05-19","r":"2026-06-03","l":15,"e":-12.1},{"k":"MSFT","s":"s","a":"250k-500k","d":"2026-05-19","r":"2026-06-03","l":15,"e":-12.1},{"k":"TPH","s":"s","a":"1k-15k","d":"2026-05-15","r":"2026-06-03","l":19,"e":null},{"k":"NSRGY","s":"s","a":"1k-15k","d":"2026-05-14","r":"2026-06-03","l":20,"e":0.2},{"k":"PANW","s":"b","a":"1k-15k","d":"2026-05-14","r":"2026-06-03","l":20,"e":19.1},{"k":"SNDK","s":"b","a":"1k-15k","d":"2026-05-07","r":"2026-06-03","l":27,"e":59.8},{"k":"NSRGY","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-06-03","l":29,"e":-4.7},{"k":"AMD","s":"b","a":"1k-15k","d":"2026-05-05","r":"2026-06-03","l":29,"e":47.0},{"k":"ABBV","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-06-03","l":29,"e":1.4},{"k":"TWLO","s":"b","a":"1k-15k","d":"2026-05-04","r":"2026-06-03","l":30,"e":-6.5},{"k":"BRK.B","s":"s","a":"1k-15k","d":"2026-05-04","r":"2026-06-03","l":30,"e":-0.1},{"k":"BRK.B","s":"s","a":"1k-15k","d":"2026-05-04","r":"2026-06-03","l":30,"e":-0.1},{"k":"FN","s":"b","a":"1k-15k","d":"2026-05-01","r":"2026-06-03","l":33,"e":-22.6},{"k":"MMM","s":"s","a":"1k-15k","d":"2026-04-28","r":"2026-05-19","l":21,"e":5.7},{"k":"AMD","s":"b","a":"1k-15k","d":"2026-04-27","r":"2026-05-19","l":22,"e":55.1},{"k":"NOW","s":"s","a":"1k-15k","d":"2026-04-24","r":"2026-05-19","l":25,"e":0.3},{"k":"IBM","s":"s","a":"1k-15k","d":"2026-04-24","r":"2026-05-19","l":25,"e":1.7},{"k":"AMD","s":"b","a":"1k-15k","d":"2026-04-23","r":"2026-05-19","l":26,"e":69.4},{"k":"GS","s":"b","a":"1k-15k","d":"2026-04-16","r":"2026-05-19","l":33,"e":16.8},{"k":"FCX","s":"b","a":"1k-15k","d":"2026-04-15","r":"2026-05-19","l":34,"e":-7.7},{"k":"HDB","s":"s","a":"1k-15k","d":"2026-04-13","r":"2026-05-19","l":36,"e":-15.4},{"k":"INTA","s":"b","a":"1k-15k","d":"2026-04-13","r":"2026-05-19","l":36,"e":-4.4},{"k":"VLY","s":"s","a":"1k-15k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-4.3},{"k":"SYF","s":"s","a":"15k-50k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-5.9},{"k":"F","s":"s","a":"15k-50k","d":"2026-04-09","r":"2026-05-19","l":40,"e":4.1},{"k":"T","s":"s","a":"1k-15k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-27.1},{"k":"ALLY","s":"s","a":"1k-15k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-0.7},{"k":"MLM","s":"s","a":"15k-50k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-12.4},{"k":"GS","s":"s","a":"15k-50k","d":"2026-04-09","r":"2026-05-19","l":40,"e":12.9},{"k":"PFGC","s":"s","a":"15k-50k","d":"2026-04-09","r":"2026-05-19","l":40,"e":8.2},{"k":"DLTR","s":"s","a":"1k-15k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-2.0},{"k":"TSCO","s":"s","a":"15k-50k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-43.5},{"k":"MKTX","s":"s","a":"1k-15k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-39.8},{"k":"HD","s":"s","a":"15k-50k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-11.3},{"k":"DRI","s":"s","a":"15k-50k","d":"2026-04-09","r":"2026-05-19","l":40,"e":-0.1},{"k":"CBZ","s":"b","a":"1k-15k","d":"2026-04-06","r":"2026-05-19","l":43,"e":-2.8},{"k":"NTES","s":"b","a":"1k-15k","d":"2026-04-06","r":"2026-05-19","l":43,"e":-5.5},{"k":"FWRG","s":"b","a":"1k-15k","d":"2026-04-06","r":"2026-05-19","l":43,"e":-8.8}],"Gary Peters":[{"k":"KHC","s":"b","a":"1k-15k","d":"2026-05-21","r":"2026-06-11","l":21,"e":-2.9},{"k":"CTVA","s":"s","a":"15k-50k","d":"2026-04-23","r":"2026-05-11","l":18,"e":-9.1},{"k":"SWK","s":"b","a":"15k-50k","d":"2026-01-12","r":"2026-01-20","l":8,"e":-2.0},{"k":"WPC","s":"b","a":"15k-50k","d":"2026-01-12","r":"2026-01-20","l":8,"e":-0.1},{"k":"VZ","s":"b","a":"1k-15k","d":"2025-12-12","r":"2026-01-07","l":26,"e":2.4},{"k":"INTC","s":"s","a":"15k-50k","d":"2025-12-12","r":"2026-01-07","l":26,"e":239.3},{"k":"CAG","s":"b","a":"1k-15k","d":"2025-11-14","r":"2025-12-04","l":20,"e":-35.6},{"k":"OGN","s":"s","a":"1k-15k","d":"2025-07-10","r":"2025-11-24","l":137,"e":14.3}],"Jake Auchincloss":[{"k":"STT","s":"s","a":"15k-50k","d":"2026-05-18","r":"2026-05-22","l":4,"e":10.9},{"k":"STT","s":"s","a":"15k-50k","d":"2026-05-18","r":"2026-05-22","l":4,"e":10.9}],"Virginia Foxx":[{"k":"ARLP","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-02","l":18,"e":-6.0}],"Lloyd Doggett":[{"k":"PG","s":"b","a":"1k-15k","d":"2026-05-15","r":"2026-06-04","l":20,"e":5.8},{"k":"KO","s":"b","a":"1k-15k","d":"2026-04-01","r":"2026-05-06","l":35,"e":-10.5}],"Cleo Fields":[{"k":"AAPL","s":"b","a":"1k-15k","d":"2026-05-14","r":"2026-06-03","l":20,"e":-0.6},{"k":"TSM","s":"b","a":"1k-15k","d":"2026-04-09","r":"2026-04-20","l":11,"e":14.0}],"Ed Case":[{"k":"AAPL","s":"b","a":"1k-15k","d":"2026-05-14","r":"2026-05-31","l":17,"e":-0.6}],"Chip Roy":[{"k":"AESI","s":"s","a":"100k-250k","d":"2026-05-13","r":"2026-06-10","l":28,"e":-16.4}],"Jonathan Jackson":[{"k":"MSFT","s":"s","a":"15k-50k","d":"2026-05-12","r":"2026-06-16","l":35,"e":-9.3},{"k":"ORLY","s":"s","a":"1k-15k","d":"2026-04-24","r":"2026-05-27","l":33,"e":-9.7},{"k":"V","s":"s","a":"50k-100k","d":"2026-04-24","r":"2026-05-27","l":33,"e":1.6},{"k":"THC","s":"s","a":"15k-50k","d":"2026-04-20","r":"2026-05-27","l":37,"e":-14.0},{"k":"SPG","s":"b","a":"15k-50k","d":"2026-04-20","r":"2026-05-27","l":37,"e":-3.1},{"k":"THC","s":"s","a":"1k-15k","d":"2026-04-15","r":"2026-05-27","l":42,"e":-16.4}],"Julie Johnson":[{"k":"ABT","s":"s","a":"1k-15k","d":"2026-05-12","r":"2026-06-12","l":31,"e":3.7},{"k":"ACN","s":"s","a":"1k-15k","d":"2026-05-12","r":"2026-06-12","l":31,"e":-24.6}],"Dwight Evans":[{"k":"AMT","s":"s","a":"1k-15k","d":"2026-05-11","r":"2026-05-15","l":4,"e":-0.4},{"k":"TMO","s":"s","a":"1k-15k","d":"2026-05-07","r":"2026-05-15","l":8,"e":-4.8},{"k":"INTC","s":"s","a":"1k-15k","d":"2026-05-07","r":"2026-05-15","l":8,"e":18.1},{"k":"PWR","s":"s","a":"1k-15k","d":"2026-05-07","r":"2026-05-15","l":8,"e":-7.7}],"Sheldon Whitehouse":[{"k":"NVDA","s":"s","a":"100k-250k","d":"2026-05-08","r":"2026-06-02","l":25,"e":-4.5},{"k":"NVDA","s":"s","a":"100k-250k","d":"2026-05-08","r":"2026-06-02","l":25,"e":-4.5},{"k":"ORCL","s":"s","a":"15k-50k","d":"2026-05-07","r":"2026-06-02","l":26,"e":-7.8},{"k":"JPM","s":"s","a":"15k-50k","d":"2026-04-13","r":"2026-05-04","l":21,"e":-3.3},{"k":"PEP","s":"s","a":"1k-15k","d":"2026-03-30","r":"2026-04-08","l":9,"e":-28.0},{"k":"HD","s":"s","a":"1k-15k","d":"2026-02-23","r":"2026-03-06","l":11,"e":-20.6},{"k":"PEP","s":"s","a":"1k-15k","d":"2026-02-23","r":"2026-03-06","l":11,"e":-25.4},{"k":"MA","s":"s","a":"1k-15k","d":"2026-02-23","r":"2026-03-06","l":11,"e":-10.8},{"k":"VZ","s":"s","a":"1k-15k","d":"2026-02-23","r":"2026-03-06","l":11,"e":-17.3},{"k":"PEP","s":"s","a":"1k-15k","d":"2026-02-23","r":"2026-03-06","l":11,"e":-25.4},{"k":"SBUX","s":"s","a":"1k-15k","d":"2026-01-09","r":"2026-02-04","l":26,"e":4.9},{"k":"HD","s":"s","a":"1k-15k","d":"2026-01-09","r":"2026-02-04","l":26,"e":-18.3},{"k":"SBUX","s":"s","a":"1k-15k","d":"2026-01-09","r":"2026-02-04","l":26,"e":4.9},{"k":"NVDA","s":"s","a":"1k-15k","d":"2026-01-09","r":"2026-02-04","l":26,"e":5.1},{"k":"NVDA","s":"s","a":"1k-15k","d":"2026-01-09","r":"2026-02-04","l":26,"e":5.1},{"k":"MCD","s":"s","a":"15k-50k","d":"2026-01-09","r":"2026-02-04","l":26,"e":-16.1},{"k":"HSY","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-01","l":10,"e":-21.3},{"k":"GH","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-01","l":10,"e":10.9},{"k":"KO","s":"b","a":"1k-15k","d":"2025-11-21","r":"2025-12-01","l":10,"e":-5.4},{"k":"PGR","s":"s","a":"15k-50k","d":"2025-10-27","r":"2025-11-03","l":7,"e":-15.5},{"k":"NVDA","s":"s","a":"15k-50k","d":"2025-10-20","r":"2025-11-03","l":14,"e":2.8},{"k":"UNH","s":"s","a":"15k-50k","d":"2025-09-04","r":"2025-10-03","l":29,"e":14.9},{"k":"VZ","s":"s","a":"1k-15k","d":"2025-09-04","r":"2025-10-03","l":29,"e":-11.5},{"k":"NVDA","s":"s","a":"15k-50k","d":"2025-09-04","r":"2025-10-03","l":29,"e":6.3},{"k":"HON","s":"s","a":"15k-50k","d":"2025-09-04","r":"2025-10-03","l":29,"e":-2.8},{"k":"AMGN","s":"s","a":"1k-15k","d":"2025-09-04","r":"2025-10-03","l":29,"e":4.5},{"k":"AAPL","s":"s","a":"15k-50k","d":"2025-09-04","r":"2025-10-03","l":29,"e":8.3},{"k":"MSFT","s":"s","a":"15k-50k","d":"2025-09-04","r":"2025-10-03","l":29,"e":-41.4},{"k":"UNH","s":"s","a":"15k-50k","d":"2025-08-28","r":"2025-09-03","l":6,"e":18.4},{"k":"DHR","s":"s","a":"1k-15k","d":"2025-08-28","r":"2025-09-03","l":6,"e":-28.8},{"k":"KVUE","s":"s","a":"1k-15k","d":"2025-08-28","r":"2025-09-03","l":6,"e":-26.5},{"k":"LRCX","s":"s","a":"15k-50k","d":"2025-08-28","r":"2025-09-03","l":6,"e":266.5},{"k":"NVDA","s":"s","a":"15k-50k","d":"2025-07-07","r":"2025-08-04","l":28,"e":11.3},{"k":"ADI","s":"s","a":"15k-50k","d":"2025-07-03","r":"2025-08-04","l":32,"e":57.5}],"Kevin Hern":[{"k":"DVN","s":"x","a":"15k-50k","d":"2026-05-08","r":"2026-06-02","l":25,"e":-10.2},{"k":"DVN","s":"x","a":"15k-50k","d":"2026-05-08","r":"2026-06-02","l":25,"e":-10.2},{"k":"CTRA","s":"x","a":"15k-50k","d":"2026-05-08","r":"2026-06-02","l":25,"e":null},{"k":"CTRA","s":"x","a":"15k-50k","d":"2026-05-08","r":"2026-06-02","l":25,"e":null}],"Richard W. Allen":[{"k":"AXP","s":"b","a":"1k-15k","d":"2026-05-08","r":"2026-06-16","l":39,"e":6.3},{"k":"ACN","s":"s","a":"15k-50k","d":"2026-05-08","r":"2026-06-16","l":39,"e":-29.3},{"k":"TSM","s":"b","a":"1k-15k","d":"2026-05-08","r":"2026-06-16","l":39,"e":8.6},{"k":"PG","s":"s","a":"15k-50k","d":"2026-04-16","r":"2026-06-05","l":50,"e":-0.8},{"k":"INTU","s":"s","a":"15k-50k","d":"2026-04-16","r":"2026-06-05","l":50,"e":-38.6},{"k":"ABT","s":"s","a":"15k-50k","d":"2026-04-16","r":"2026-06-05","l":50,"e":-13.9},{"k":"SPGI","s":"s","a":"15k-50k","d":"2026-04-16","r":"2026-06-05","l":50,"e":-12.6},{"k":"AMP","s":"s","a":"50k-100k","d":"2026-04-15","r":"2026-06-05","l":51,"e":-7.2}],"Sara Jacobs":[{"k":"QCOM","s":"s","a":"500k-1M","d":"2026-05-07","r":"2026-05-20","l":13,"e":8.4},{"k":"QCOM","s":"s","a":"500k-1M","d":"2026-05-06","r":"2026-05-20","l":14,"e":14.4}],"Tina Smith":[{"k":"DXCM","s":"s","a":"100k-250k","d":"2026-05-07","r":"2026-05-10","l":3,"e":16.2},{"k":"PODD","s":"s","a":"100k-250k","d":"2026-05-07","r":"2026-05-10","l":3,"e":-12.6},{"k":"DXCM","s":"s","a":"100k-250k","d":"2026-04-29","r":"2026-05-10","l":11,"e":20.3},{"k":"PODD","s":"s","a":"100k-250k","d":"2026-04-29","r":"2026-05-10","l":11,"e":-15.2},{"k":"BRK.B","s":"s","a":"100k-250k","d":"2026-03-31","r":"2026-04-02","l":2,"e":-13.3},{"k":"MMM","s":"s","a":"50k-100k","d":"2026-03-31","r":"2026-04-02","l":2,"e":-3.6},{"k":"BRK.B","s":"s","a":"100k-250k","d":"2026-01-27","r":"2026-01-30","l":3,"e":-4.8},{"k":"HBAN","s":"s","a":"100k-250k","d":"2025-11-21","r":"2025-11-26","l":5,"e":-6.9}],"Mike Kelly":[{"k":"CMCSA","s":"s","a":"1k-15k","d":"2026-05-07","r":"2026-06-11","l":35,"e":-15.8},{"k":"BMY","s":"s","a":"15k-50k","d":"2026-05-07","r":"2026-06-11","l":35,"e":-7.1}],"Bernardo Moreno":[{"k":"ETOR","s":"s","a":"100k-250k","d":"2026-05-06","r":"2026-05-22","l":16,"e":-2.7}],"Greg Stanton":[{"k":"TCNNF","s":"s","a":"15k-50k","d":"2026-05-06","r":"2026-05-07","l":1,"e":17.5}],"Brian Babin":[{"k":"ET","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-10.8},{"k":"CODI","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-18.1},{"k":"FIP","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-14.4},{"k":"WTSHF","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":0.9},{"k":"RRC","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-18.8},{"k":"WDS","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-18.9},{"k":"SOUHY","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-2.2},{"k":"HII","s":"s","a":"15k-50k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-16.0},{"k":"FTAI","s":"s","a":"50k-100k","d":"2026-05-05","r":"2026-05-18","l":13,"e":10.5},{"k":"IAG","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-1.3},{"k":"ENB","s":"s","a":"1k-15k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-4.1},{"k":"WPM","s":"s","a":"15k-50k","d":"2026-05-05","r":"2026-05-18","l":13,"e":-5.5}],"Thomas H. Kean Jr":[{"k":"ADI","s":"s","a":"1k-15k","d":"2026-04-29","r":"2026-05-22","l":23,"e":6.6},{"k":"TTWO","s":"s","a":"1k-15k","d":"2026-04-21","r":"2026-05-22","l":31,"e":4.3},{"k":"NVT","s":"s","a":"1k-15k","d":"2026-04-15","r":"2026-05-22","l":37,"e":27.2},{"k":"TXN","s":"b","a":"1k-15k","d":"2026-04-14","r":"2026-05-22","l":38,"e":36.4},{"k":"FCNCA","s":"s","a":"1k-15k","d":"2026-04-14","r":"2026-05-22","l":38,"e":-3.4}],"Daniel Meuser":[{"k":"NVDA","s":"s","a":"1k-15k","d":"2026-04-24","r":"2026-05-21","l":27,"e":-4.6}],"Lloyd K. Smucker":[{"k":"WFC","s":"s","a":"15k-50k","d":"2026-04-23","r":"2026-04-30","l":7,"e":-1.6},{"k":"PRU","s":"s","a":"1k-15k","d":"2026-04-23","r":"2026-04-30","l":7,"e":7.6},{"k":"ENBP","s":"s","a":"1k-15k","d":"2026-04-23","r":"2026-04-30","l":7,"e":8.1},{"k":"FULT","s":"s","a":"50k-100k","d":"2026-04-23","r":"2026-04-30","l":7,"e":-2.0},{"k":"VZ","s":"s","a":"1k-15k","d":"2026-04-23","r":"2026-04-30","l":7,"e":-8.5},{"k":"FULT","s":"s","a":"100k-250k","d":"2026-04-17","r":"2026-04-30","l":13,"e":-1.3},{"k":"FULT","s":"s","a":"100k-250k","d":"2026-04-17","r":"2026-04-30","l":13,"e":-1.3},{"k":"TFC","s":"s","a":"1k-15k","d":"2026-04-17","r":"2026-04-30","l":13,"e":-9.9}],"Debbie Dingell":[{"k":"PTA","s":"b","a":"1k-15k","d":"2026-04-21","r":"2026-04-28","l":7,"e":-8.3}],"Susie Lee":[{"k":"FLL","s":"s","a":"1k-15k","d":"2026-04-21","r":"2026-06-04","l":44,"e":10.7}],"Shelley Moore Capito":[{"k":"AAPL","s":"s","a":"1k-15k","d":"2026-04-17","r":"2026-05-07","l":20,"e":4.3},{"k":"CEG","s":"s","a":"1k-15k","d":"2026-04-17","r":"2026-05-07","l":20,"e":-12.0},{"k":"AVGO","s":"s","a":"1k-15k","d":"2026-04-13","r":"2026-05-07","l":24,"e":-1.0},{"k":"FDS","s":"s","a":"1k-15k","d":"2026-03-31","r":"2026-04-04","l":4,"e":-14.1},{"k":"MA","s":"b","a":"1k-15k","d":"2026-03-28","r":"2026-04-12","l":15,"e":-19.2},{"k":"FDS","s":"s","a":"1k-15k","d":"2026-03-26","r":"2026-04-04","l":9,"e":-4.0},{"k":"FDS","s":"s","a":"1k-15k","d":"2026-03-25","r":"2026-04-04","l":10,"e":-0.6},{"k":"PNC","s":"b","a":"1k-15k","d":"2026-03-12","r":"2026-04-04","l":23,"e":2.9},{"k":"AXP","s":"b","a":"1k-15k","d":"2026-03-11","r":"2026-04-04","l":24,"e":0.7},{"k":"ITW","s":"s","a":"1k-15k","d":"2026-02-24","r":"2026-03-04","l":8,"e":-18.0},{"k":"PAYX","s":"s","a":"1k-15k","d":"2026-02-20","r":"2026-03-04","l":12,"e":-1.8},{"k":"BLK","s":"s","a":"1k-15k","d":"2026-02-10","r":"2026-03-04","l":22,"e":-10.4},{"k":"ADI","s":"s","a":"1k-15k","d":"2026-02-10","r":"2026-03-04","l":22,"e":25.7},{"k":"AVGO","s":"b","a":"1k-15k","d":"2026-02-09","r":"2026-03-04","l":23,"e":11.5},{"k":"SBUX","s":"s","a":"1k-15k","d":"2026-01-28","r":"2026-02-05","l":8,"e":-2.3},{"k":"MSFT","s":"s","a":"1k-15k","d":"2025-12-16","r":"2026-01-06","l":21,"e":-31.4},{"k":"GOOGL","s":"s","a":"1k-15k","d":"2025-12-16","r":"2026-01-06","l":21,"e":8.5},{"k":"AAPL","s":"s","a":"1k-15k","d":"2025-12-16","r":"2026-01-06","l":21,"e":-2.3},{"k":"K","s":"s","a":"1k-15k","d":"2025-12-11","r":"2026-01-06","l":26,"e":null},{"k":"META","s":"b","a":"1k-15k","d":"2025-11-13","r":"2025-12-04","l":21,"e":-16.9},{"k":"PAYX","s":"s","a":"1k-15k","d":"2025-11-13","r":"2025-12-04","l":21,"e":-24.2},{"k":"LOW","s":"s","a":"1k-15k","d":"2025-11-13","r":"2025-12-04","l":21,"e":-14.9},{"k":"IBM","s":"s","a":"15k-50k","d":"2025-10-29","r":"2025-11-04","l":6,"e":-28.7},{"k":"MSFT","s":"s","a":"15k-50k","d":"2025-10-29","r":"2025-11-04","l":6,"e":-39.6},{"k":"LLY","s":"b","a":"1k-15k","d":"2025-10-24","r":"2025-11-04","l":11,"e":21.5},{"k":"MSFT","s":"s","a":"1k-15k","d":"2025-10-22","r":"2025-11-04","l":13,"e":-39.9},{"k":"PAYX","s":"s","a":"1k-15k","d":"2025-10-21","r":"2025-11-04","l":14,"e":-35.2},{"k":"LOW","s":"s","a":"1k-15k","d":"2025-10-21","r":"2025-11-04","l":14,"e":-20.5},{"k":"LOW","s":"s","a":"1k-15k","d":"2025-10-20","r":"2025-11-04","l":15,"e":-19.4},{"k":"CVX","s":"s","a":"1k-15k","d":"2025-10-17","r":"2025-11-04","l":18,"e":0.9},{"k":"COST","s":"s","a":"1k-15k","d":"2025-10-17","r":"2025-11-04","l":18,"e":-10.9},{"k":"MSFT","s":"s","a":"15k-50k","d":"2025-09-18","r":"2025-10-05","l":17,"e":-39.2},{"k":"AAPL","s":"s","a":"15k-50k","d":"2025-09-18","r":"2025-10-05","l":17,"e":11.7},{"k":"BLK","s":"s","a":"1k-15k","d":"2025-08-04","r":"2025-09-03","l":30,"e":-23.3},{"k":"PLD","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-03","l":33,"e":13.6},{"k":"SHW","s":"b","a":"1k-15k","d":"2025-08-01","r":"2025-09-03","l":33,"e":-27.0},{"k":"PPG","s":"s","a":"1k-15k","d":"2025-07-31","r":"2025-08-04","l":4,"e":-5.1},{"k":"CL","s":"s","a":"1k-15k","d":"2025-07-31","r":"2025-08-04","l":4,"e":-10.6},{"k":"GD","s":"s","a":"1k-15k","d":"2025-07-31","r":"2025-08-04","l":4,"e":-5.8},{"k":"PPG","s":"s","a":"1k-15k","d":"2025-07-30","r":"2025-08-04","l":5,"e":-5.5},{"k":"META","s":"b","a":"1k-15k","d":"2025-07-29","r":"2025-08-04","l":6,"e":-35.5},{"k":"GOOGL","s":"b","a":"1k-15k","d":"2025-07-29","r":"2025-08-04","l":6,"e":68.2},{"k":"MSFT","s":"s","a":"1k-15k","d":"2025-07-18","r":"2025-08-04","l":17,"e":-45.7},{"k":"AFL","s":"s","a":"1k-15k","d":"2025-07-18","r":"2025-08-04","l":17,"e":-6.0},{"k":"AVGO","s":"s","a":"1k-15k","d":"2025-07-18","r":"2025-08-04","l":17,"e":25.6},{"k":"JPM","s":"s","a":"1k-15k","d":"2025-07-18","r":"2025-08-04","l":17,"e":-5.3},{"k":"AAPL","s":"s","a":"1k-15k","d":"2025-07-18","r":"2025-08-04","l":17,"e":21.2},{"k":"CB","s":"s","a":"1k-15k","d":"2025-07-17","r":"2025-08-04","l":18,"e":-1.6},{"k":"AXP","s":"b","a":"15k-50k","d":"2025-07-01","r":"2025-08-04","l":34,"e":-15.5}],"Richard Dean Dr Mccormick":[{"k":"AMT","s":"s","a":"1k-15k","d":"2026-04-17","r":"2026-05-12","l":25,"e":-7.3}],"Cliff Bentz":[{"k":"INTC","s":"s","a":"1k-15k","d":"2026-04-09","r":"2026-05-09","l":30,"e":103.8}],"Elizabeth Fletcher":[{"k":"LLY","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":3.6},{"k":"MCK","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":-23.8},{"k":"KLAC","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":44.4},{"k":"JPM","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":-3.0},{"k":"MSFT","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":-10.4},{"k":"PWR","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":12.5},{"k":"AMP","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":-7.7},{"k":"NVDA","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":3.9},{"k":"ETN","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":-1.0},{"k":"AAPL","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":3.8},{"k":"GOOGL","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-01","l":23,"e":4.0}],"Greg Steube":[{"k":"571903BM4","s":"b","a":"15k-50k","d":"2026-04-08","r":"2026-04-14","l":6,"e":null}],"Laura Friedman":[{"k":"CVR","s":"s","a":"1k-15k","d":"2026-04-08","r":"2026-05-14","l":36,"e":-4.1}],"Rick Larsen":[{"k":"SNDA","s":"s","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":-4.7},{"k":"AWK","s":"s","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":-19.6},{"k":"PAYX","s":"s","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":-7.2},{"k":"NEE","s":"b","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":-20.3},{"k":"CASY","s":"b","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":-0.3},{"k":"BR","s":"s","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":-27.6},{"k":"CARR","s":"b","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":16.9},{"k":"WAB","s":"b","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":-5.5},{"k":"AXP","s":"s","a":"1k-15k","d":"2026-04-07","r":"2026-04-15","l":8,"e":-2.6}],"Jennifer Mcclellan":[{"k":"VZ","s":"s","a":"100k-250k","d":"2026-04-07","r":"2026-04-16","l":9,"e":-19.2}],"Byron Donalds":[{"k":"CMG","s":"s","a":"1k-15k","d":"2026-04-02","r":"2026-05-13","l":41,"e":-15.8},{"k":"MRVL","s":"b","a":"1k-15k","d":"2026-04-02","r":"2026-05-13","l":41,"e":187.0},{"k":"INTU","s":"s","a":"1k-15k","d":"2026-04-02","r":"2026-05-13","l":41,"e":-51.7},{"k":"CMG","s":"s","a":"1k-15k","d":"2026-04-02","r":"2026-05-13","l":41,"e":-15.8},{"k":"LLY","s":"b","a":"1k-15k","d":"2026-04-02","r":"2026-05-13","l":41,"e":2.4},{"k":"INTU","s":"s","a":"1k-15k","d":"2026-04-02","r":"2026-05-13","l":41,"e":-51.7},{"k":"LLY","s":"b","a":"1k-15k","d":"2026-04-02","r":"2026-05-13","l":41,"e":2.4},{"k":"MRVL","s":"b","a":"1k-15k","d":"2026-04-02","r":"2026-05-13","l":41,"e":187.0}],"Jared Moskowitz":[{"k":"CMI","s":"s","a":"1k-15k","d":"2026-03-31","r":"2026-04-30","l":30,"e":19.3},{"k":"PANW","s":"b","a":"1k-15k","d":"2026-03-31","r":"2026-04-30","l":30,"e":62.0}],"John Fetterman":[{"k":"MSFT","s":"b","a":"1k-15k","d":"2026-03-30","r":"2026-04-03","l":4,"e":-13.9},{"k":"ERIE","s":"b","a":"1k-15k","d":"2026-03-30","r":"2026-04-03","l":4,"e":-29.0},{"k":"GOOG","s":"b","a":"1k-15k","d":"2026-03-30","r":"2026-04-03","l":4,"e":14.1},{"k":"AMZN","s":"b","a":"1k-15k","d":"2026-03-30","r":"2026-04-03","l":4,"e":2.1},{"k":"MU","s":"b","a":"1k-15k","d":"2026-03-30","r":"2026-04-03","l":4,"e":232.0},{"k":"T","s":"s","a":"1k-15k","d":"2026-03-27","r":"2026-04-03","l":7,"e":-41.5},{"k":"MSFT","s":"b","a":"1k-15k","d":"2026-03-27","r":"2026-04-03","l":7,"e":-12.8},{"k":"ERIE","s":"b","a":"1k-15k","d":"2026-03-27","r":"2026-04-03","l":7,"e":-26.0}],"A. Mitchell Jr. McConnell":[{"k":"WFC","s":"b","a":"1k-15k","d":"2026-03-01","r":"2026-03-19","l":18,"e":-7.5},{"k":"LAZR","s":"s","a":"1k-15k","d":"2025-12-24","r":"2026-01-13","l":20,"e":null},{"k":"WFC","s":"b","a":"1k-15k","d":"2025-12-01","r":"2025-12-19","l":18,"e":-11.9},{"k":"WFC","s":"b","a":"1k-15k","d":"2025-09-01","r":"2025-09-12","l":11,"e":-14.4}],"Markwayne Mullin":[{"k":"AZO","s":"s","a":"50k-100k","d":"2026-02-25","r":"2026-03-10","l":13,"e":-24.0},{"k":"INTU","s":"s","a":"15k-50k","d":"2026-02-25","r":"2026-03-10","l":13,"e":-38.8},{"k":"UNH","s":"b","a":"50k-100k","d":"2026-02-25","r":"2026-03-10","l":13,"e":34.3},{"k":"DELL","s":"s","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":237.1},{"k":"VSEC","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":2.7},{"k":"IRM","s":"s","a":"1k-15k","d":"2026-02-04","r":"2026-03-02","l":26,"e":34.2},{"k":"AIT","s":"s","a":"1k-15k","d":"2026-02-04","r":"2026-03-02","l":26,"e":7.5},{"k":"MTZ","s":"s","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":52.2},{"k":"MCK","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":-16.9},{"k":"LRN","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":-12.2},{"k":"FCFS","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":21.3},{"k":"MPWR","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":27.4},{"k":"CRS","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":65.1},{"k":"COHR","s":"s","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":79.7},{"k":"C","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":15.4},{"k":"APG","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":-8.3},{"k":"AMKR","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":95.0},{"k":"GS","s":"s","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":12.7},{"k":"ADBE","s":"b","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":-39.8},{"k":"CRDO","s":"s","a":"15k-50k","d":"2026-02-04","r":"2026-03-02","l":26,"e":161.6},{"k":"ADBE","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":-50.4},{"k":"AMKR","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":77.2},{"k":"FCFS","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":28.7},{"k":"APG","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":-3.4},{"k":"MCK","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":-17.0},{"k":"LRN","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":15.1},{"k":"FCFS","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":28.7},{"k":"CRS","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":62.1},{"k":"C","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":9.7},{"k":"ADBE","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":-50.4},{"k":"VSEC","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":0.6},{"k":"MPWR","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":53.6},{"k":"MCK","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":-17.0},{"k":"LRN","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":15.1},{"k":"C","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":9.7},{"k":"APG","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":-3.4},{"k":"AMKR","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":77.2},{"k":"VSEC","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":0.6},{"k":"MPWR","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":53.6},{"k":"CRS","s":"b","a":"15k-50k","d":"2026-01-05","r":"2026-02-04","l":30,"e":62.1},{"k":"AMZN","s":"b","a":"100k-250k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-4.4},{"k":"LRCX","s":"b","a":"50k-100k","d":"2025-12-29","r":"2026-01-16","l":18,"e":117.2},{"k":"AXP","s":"b","a":"1k-15k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-18.0},{"k":"ELV","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":3.0},{"k":"IQV","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-35.9},{"k":"NVDA","s":"b","a":"100k-250k","d":"2025-12-29","r":"2026-01-16","l":18,"e":2.1},{"k":"CAT","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":62.3},{"k":"KO","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":3.7},{"k":"GS","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":15.8},{"k":"META","s":"b","a":"50k-100k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-21.3},{"k":"MSFT","s":"b","a":"100k-250k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-31.7},{"k":"BSX","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-61.3},{"k":"DE","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":17.5},{"k":"ICE","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-27.1},{"k":"GOOGL","s":"b","a":"100k-250k","d":"2025-12-29","r":"2026-01-16","l":18,"e":7.4},{"k":"RTX","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-7.9},{"k":"AAPL","s":"b","a":"100k-250k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-0.5},{"k":"MA","s":"b","a":"50k-100k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-23.9},{"k":"LLY","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-7.7},{"k":"HLT","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":11.8},{"k":"COP","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":7.7},{"k":"NOW","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-47.4},{"k":"INTU","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-69.7},{"k":"CVX","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":6.4},{"k":"CRM","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-51.6},{"k":"COF","s":"b","a":"50k-100k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-26.1},{"k":"HD","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-12.2},{"k":"ISRG","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-38.5},{"k":"COST","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":1.1},{"k":"AMAT","s":"b","a":"15k-50k","d":"2025-12-29","r":"2026-01-16","l":18,"e":131.2},{"k":"JPM","s":"b","a":"50k-100k","d":"2025-12-29","r":"2026-01-16","l":18,"e":-6.3},{"k":"CRDO","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":78.8},{"k":"MTZ","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":66.8},{"k":"GS","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":16.2},{"k":"PRMB","s":"s","a":"1k-15k","d":"2025-12-18","r":"2026-01-13","l":26,"e":38.3},{"k":"LRN","s":"s","a":"1k-15k","d":"2025-12-18","r":"2026-01-13","l":26,"e":16.7},{"k":"IRM","s":"s","a":"1k-15k","d":"2025-12-18","r":"2026-01-13","l":26,"e":53.0},{"k":"COHR","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":116.0},{"k":"DELL","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":233.0},{"k":"GS","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":16.2},{"k":"AIT","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":19.6},{"k":"PRMB","s":"s","a":"1k-15k","d":"2025-12-18","r":"2026-01-13","l":26,"e":38.3},{"k":"LRN","s":"s","a":"1k-15k","d":"2025-12-18","r":"2026-01-13","l":26,"e":16.7},{"k":"IRM","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":53.0},{"k":"DELL","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":233.0},{"k":"CRDO","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":78.8},{"k":"COHR","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":116.0},{"k":"MTZ","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":66.8},{"k":"AIT","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-13","l":26,"e":19.6},{"k":"PRMB","s":"s","a":"1k-15k","d":"2025-12-17","r":"2026-01-13","l":27,"e":36.8},{"k":"ZTS","s":"s","a":"15k-50k","d":"2025-11-10","r":"2025-12-05","l":25,"e":-45.1},{"k":"PNR","s":"b","a":"15k-50k","d":"2025-11-10","r":"2025-12-05","l":25,"e":-40.5},{"k":"COF","s":"b","a":"50k-100k","d":"2025-11-10","r":"2025-12-05","l":25,"e":-17.6},{"k":"CSX","s":"s","a":"15k-50k","d":"2025-11-10","r":"2025-12-05","l":25,"e":21.8},{"k":"CMG","s":"s","a":"15k-50k","d":"2025-11-03","r":"2025-11-21","l":18,"e":-6.1},{"k":"FI","s":"s","a":"15k-50k","d":"2025-11-03","r":"2025-11-21","l":18,"e":-1.8},{"k":"TMUS","s":"s","a":"50k-100k","d":"2025-11-03","r":"2025-11-21","l":18,"e":-19.9},{"k":"BRK.B","s":"s","a":"15k-50k","d":"2025-11-03","r":"2025-11-21","l":18,"e":-6.9},{"k":"MSFT","s":"b","a":"250k-500k","d":"2025-11-03","r":"2025-11-21","l":18,"e":-36.9},{"k":"ADBE","s":"s","a":"15k-50k","d":"2025-09-24","r":"2025-10-01","l":7,"e":-58.1},{"k":"INTU","s":"b","a":"15k-50k","d":"2025-09-24","r":"2025-10-01","l":7,"e":-75.0},{"k":"ACN","s":"s","a":"15k-50k","d":"2025-09-24","r":"2025-10-01","l":7,"e":-58.4},{"k":"TXN","s":"s","a":"15k-50k","d":"2025-09-24","r":"2025-10-01","l":7,"e":58.2},{"k":"IHF","s":"s","a":"15k-50k","d":"2025-09-24","r":"2025-10-01","l":7,"e":-6.2},{"k":"ISRG","s":"b","a":"50k-100k","d":"2025-09-24","r":"2025-10-01","l":7,"e":-21.9},{"k":"UNH","s":"b","a":"15k-50k","d":"2025-09-24","r":"2025-10-01","l":7,"e":2.0},{"k":"NOW","s":"b","a":"1k-15k","d":"2025-09-24","r":"2025-10-01","l":7,"e":-62.1},{"k":"WAB","s":"s","a":"15k-50k","d":"2025-09-23","r":"2025-10-01","l":8,"e":29.8},{"k":"WAB","s":"s","a":"1k-15k","d":"2025-09-23","r":"2025-10-01","l":8,"e":29.8},{"k":"WAB","s":"s","a":"15k-50k","d":"2025-09-23","r":"2025-10-01","l":8,"e":29.8},{"k":"UNH","s":"s","a":"15k-50k","d":"2025-08-01","r":"2025-08-18","l":17,"e":49.6}],"Angus King":[{"k":"ADSK","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-26.6},{"k":"LLY","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-5.0},{"k":"NFLX","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-9.2},{"k":"PYPL","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-4.5},{"k":"UBER","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-7.0},{"k":"ONON","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-23.6},{"k":"MSFT","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-16.2},{"k":"META","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-19.7},{"k":"BX","s":"s","a":"1k-15k","d":"2026-02-13","r":"2026-03-24","l":39,"e":-13.7},{"k":"CMCSA","s":"s","a":"1k-15k","d":"2025-12-29","r":"2026-01-26","l":28,"e":-32.7},{"k":"LLY","s":"b","a":"1k-15k","d":"2025-12-29","r":"2026-01-26","l":28,"e":-7.7},{"k":"HON","s":"b","a":"1k-15k","d":"2025-12-29","r":"2026-01-26","l":28,"e":7.0},{"k":"XOM","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":7.6},{"k":"PWR","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":59.1},{"k":"ANET","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":32.2},{"k":"BX","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-44.3},{"k":"KEX","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":1.5},{"k":"JPM","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-5.0},{"k":"VRT","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":147.2},{"k":"BAC","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":0.1},{"k":"NFLX","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-56.4},{"k":"ONON","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-45.8},{"k":"PYPL","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-62.4},{"k":"AMD","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":221.4},{"k":"ADSK","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-53.9},{"k":"GOOGL","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":72.5},{"k":"AMAT","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":208.6},{"k":"NVDA","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":2.7},{"k":"MRVL","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":322.3},{"k":"LOW","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-18.0},{"k":"META","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-38.2},{"k":"MSFT","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-45.5},{"k":"TMO","s":"s","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-4.8},{"k":"UBER","s":"b","a":"1k-15k","d":"2025-07-21","r":"2025-08-18","l":28,"e":-40.2},{"k":"UNH","s":"s","a":"1k-15k","d":"2025-07-15","r":"2025-08-18","l":34,"e":18.3}],"John Hickenlooper":[{"k":"SIRI","s":"s","a":"50k-100k","d":"2026-02-05","r":"2026-03-04","l":27,"e":13.2},{"k":"LOW","s":"s","a":"50k-100k","d":"2026-01-14","r":"2026-02-06","l":23,"e":-27.2},{"k":"UBER","s":"b","a":"100k-250k","d":"2026-01-14","r":"2026-02-06","l":23,"e":-23.4},{"k":"ETN","s":"b","a":"50k-100k","d":"2026-01-14","r":"2026-02-06","l":23,"e":19.4},{"k":"TJX","s":"s","a":"50k-100k","d":"2026-01-14","r":"2026-02-06","l":23,"e":-1.9},{"k":"FWONK","s":"s","a":"15k-50k","d":"2025-12-10","r":"2026-01-06","l":27,"e":-10.2},{"k":"FWONK","s":"s","a":"50k-100k","d":"2025-12-10","r":"2026-01-06","l":27,"e":-10.2},{"k":"PANW","s":"b","a":"100k-250k","d":"2025-09-02","r":"2025-10-06","l":34,"e":32.2},{"k":"PEP","s":"s","a":"100k-250k","d":"2025-09-02","r":"2025-10-06","l":34,"e":-22.5},{"k":"INTU","s":"b","a":"100k-250k","d":"2025-09-02","r":"2025-10-06","l":34,"e":-77.1}],"Katie Britt":[{"k":"JPM","s":"s","a":"1k-15k","d":"2026-01-28","r":"2026-01-29","l":1,"e":2.7},{"k":"V","s":"b","a":"1k-15k","d":"2025-11-07","r":"2026-01-26","l":80,"e":-13.5},{"k":"UPS","s":"b","a":"1k-15k","d":"2025-11-07","r":"2026-01-26","l":80,"e":-0.1},{"k":"NVDA","s":"s","a":"1k-15k","d":"2025-11-07","r":"2026-01-26","l":80,"e":-0.6},{"k":"AMZN","s":"s","a":"1k-15k","d":"2025-11-07","r":"2026-01-26","l":80,"e":-12.4},{"k":"GOOG","s":"s","a":"1k-15k","d":"2025-11-07","r":"2026-01-26","l":80,"e":17.9},{"k":"AAPL","s":"s","a":"1k-15k","d":"2025-11-07","r":"2026-01-26","l":80,"e":-1.1}],"David H. McCormick":[{"k":"GS","s":"s","a":"1M-5M","d":"2026-01-23","r":"2026-02-22","l":30,"e":12.4},{"k":"BITB","s":"b","a":"50k-100k","d":"2025-11-28","r":"2025-12-26","l":28,"e":-40.7},{"k":"BITB","s":"b","a":"50k-100k","d":"2025-11-26","r":"2025-12-26","l":30,"e":-40.7},{"k":"BITB","s":"b","a":"15k-50k","d":"2025-11-25","r":"2025-11-27","l":2,"e":-39.4},{"k":"BITB","s":"b","a":"50k-100k","d":"2025-11-24","r":"2025-11-27","l":3,"e":-41.9}],"Lindsey Graham":[{"k":"BSCQ","s":"b","a":"15k-50k","d":"2025-12-31","r":"2026-01-06","l":6,"e":-9.7},{"k":"IBDQ","s":"s","a":"15k-50k","d":"2025-12-18","r":"2026-01-06","l":19,"e":null},{"k":"BSCP","s":"s","a":"15k-50k","d":"2025-12-17","r":"2026-01-06","l":20,"e":null},{"k":"VWUSX","s":"s","a":"100k-250k","d":"2025-11-06","r":"2025-12-01","l":25,"e":null},{"k":"VWUAX","s":"b","a":"100k-250k","d":"2025-11-06","r":"2025-12-01","l":25,"e":null}],"Tommy Tuberville":[{"k":"AAPL","s":"s","a":"50k-100k","d":"2025-12-17","r":"2026-01-15","l":29,"e":-2.4},{"k":"GOOGL","s":"s","a":"1k-15k","d":"2025-12-17","r":"2026-01-15","l":29,"e":11.3},{"k":"XLV","s":"b","a":"15k-50k","d":"2025-12-17","r":"2026-01-15","l":29,"e":-14.2},{"k":"XLP","s":"b","a":"15k-50k","d":"2025-12-17","r":"2026-01-15","l":29,"e":-6.8},{"k":"XLU","s":"b","a":"15k-50k","d":"2025-12-17","r":"2026-01-15","l":29,"e":-6.4},{"k":"GOOGL","s":"s","a":"15k-50k","d":"2025-10-07","r":"2025-11-15","l":39,"e":36.3},{"k":"ORCL","s":"s","a":"15k-50k","d":"2025-10-07","r":"2025-11-15","l":39,"e":-47.2},{"k":"PEP","s":"s","a":"15k-50k","d":"2025-10-07","r":"2025-11-15","l":39,"e":-11.1},{"k":"OC","s":"s","a":"15k-50k","d":"2025-10-07","r":"2025-11-15","l":39,"e":-13.6},{"k":"AAPL","s":"s","a":"15k-50k","d":"2025-10-07","r":"2025-11-15","l":39,"e":3.8},{"k":"MSFT","s":"s","a":"15k-50k","d":"2025-10-07","r":"2025-11-15","l":39,"e":-40.2}],"Ted Cruz":[{"k":"GS","s":"s","a":"100k-250k","d":"2025-11-11","r":"2025-11-12","l":1,"e":27.6}],"Jerry Moran":[{"k":"GOOG","s":"s","a":"1k-15k","d":"2025-09-23","r":"2025-10-27","l":34,"e":31.0},{"k":"BRK.B","s":"b","a":"1k-15k","d":"2025-09-23","r":"2025-10-27","l":34,"e":-13.8},{"k":"GOOG","s":"s","a":"1k-15k","d":"2025-09-23","r":"2025-10-27","l":34,"e":31.0}],"Adam B. Schiff":[{"k":"AAPL","s":"s","a":"15k-50k","d":"2025-09-22","r":"2025-09-30","l":8,"e":3.9}],"James Conley Justice II":[{"k":"PEBO","s":"s","a":"250k-500k","d":"2025-08-28","r":"2025-10-10","l":43,"e":1.2}]};
+
+const SIDE_NAME = { b:'buy', s:'sell', x:'exch' };
+const SIDE_ARROW = { b:'▲', s:'▼', x:'⇄' };
+const fmtISO = (s)=>{ const [y,m,d]=s.split('-'); return MO[+m]+' '+(+d)+" '"+y.slice(2); };
+const median = (arr)=>{ const a=[...arr].sort((x,y)=>x-y), n=a.length; return n? (n%2? a[(n-1)/2] : Math.round((a[n/2-1]+a[n/2])/2)) : 0; };
+
+const backdrop = document.getElementById('backdrop');
+const drawer = document.getElementById('drawer');
+let lastFocus = null;
+
+function openTrader(name){
+  const trades = POLITICIAN_TRADES[name];
+  if(!trades || !trades.length) return;
+  lastFocus = document.activeElement;
+  const meta = CONGRESS.top_politicians.find(p=>p.name===name)
+            || CONGRESS.recent.find(r=>r.name===name) || { party:'·', chamber:'' };
+  const tickers = new Set(trades.map(t=>t.k)).size;
+  const buys = trades.filter(t=>t.s==='b').length;
+  const sells = trades.filter(t=>t.s==='s').length;
+  const lag = median(trades.map(t=>t.l));
+  const withE = trades.filter(t=>t.e!=null);
+  const avgE = withE.length ? withE.reduce((a,t)=>a+t.e,0)/withE.length : null;
+  const ec = avgE==null ? 'var(--muted-2)' : hex(thermal(edgeNorm(avgE)));
+
+  const rows = trades.map(t=>{
+    const lt = Math.min(1, t.l/45), lc = hex(mix(M2, AMBER, lt));
+    const hasE = t.e!=null;
+    const e2 = hasE ? hex(thermal(edgeNorm(t.e))) : 'var(--muted-2)';
+    return `<div class="tdr">
+      <div>
+        <span class="tdr-sym">${t.k}</span>
+        <span class="side ${SIDE_NAME[t.s]}">${SIDE_ARROW[t.s]} ${SIDE_NAME[t.s]}</span>
+      </div>
+      <div>
+        <div class="tdr-dates"><b>${fmtISO(t.d)}</b> → ${fmtISO(t.r)} · ${t.l}d · <span class="tdr-amt">$${t.a.replace('-','–')}</span></div>
+        <div class="lagtrack" style="margin-top:4px"><i style="width:${(lt*100).toFixed(0)}%;background:${lc}"></i><span class="limit"></span></div>
+      </div>
+      <div class="tdr-edge" style="color:${e2}" title="trade return vs S&P 500">${hasE ? fmt(t.e,1) : '—'}</div>
+    </div>`;
+  }).join('');
+
+  drawer.innerHTML =
+    `<div class="dr-hd">
+      <button class="dr-close" aria-label="Close">✕</button>
+      <div class="dr-name"><span class="pty">${meta.party}</span>${name}</div>
+      <div class="dr-sub">${meta.chamber} · ${trades.length} disclosed trades · 12 mo</div>
+    </div>
+    <div class="dr-stats">
+      <div class="dr-stat"><div class="k">tickers</div><div class="v">${tickers}</div></div>
+      <div class="dr-stat"><div class="k">bought</div><div class="v" style="color:var(--hot)">${buys}</div></div>
+      <div class="dr-stat"><div class="k">sold</div><div class="v" style="color:var(--cold)">${sells}</div></div>
+      <div class="dr-stat"><div class="k">median lag</div><div class="v">${lag}d</div></div>
+      <div class="dr-stat"><div class="k">avg edge</div><div class="v" style="color:${ec}">${avgE==null?'—':fmt(avgE,1)+'%'}</div></div>
+    </div>
+    <div class="dr-list">
+      <div class="dr-list-hd"><span>trade</span><span>disclosed · lag vs 45d</span><span style="text-align:right">edge</span></div>
+      ${rows}
+    </div>`;
+
+  drawer.querySelector('.dr-close').addEventListener('click', closeDrawer);
+  backdrop.hidden = false; drawer.hidden = false;
+  requestAnimationFrame(()=>{ backdrop.classList.add('show'); drawer.classList.add('show'); });
+  document.body.style.overflow = 'hidden';
+  drawer.querySelector('.dr-close').focus();
+}
+
+function closeDrawer(){
+  if(drawer.hidden) return;
+  backdrop.classList.remove('show'); drawer.classList.remove('show');
+  document.body.style.overflow = '';
+  setTimeout(()=>{ backdrop.hidden = true; drawer.hidden = true; }, 280);
+  if(lastFocus) lastFocus.focus();
+}
+
+backdrop.addEventListener('click', closeDrawer);
+document.addEventListener('click', (e)=>{
+  const el = e.target.closest && e.target.closest('.clickable[data-name]');
+  if(el) openTrader(el.dataset.name);
+});
+document.addEventListener('keydown', (e)=>{
+  if(e.key === 'Escape') return closeDrawer();
+  if(e.key === 'Enter' || e.key === ' '){
+    const el = e.target.closest && e.target.closest('.clickable[data-name]');
+    if(el){ e.preventDefault(); openTrader(el.dataset.name); }
+  }
+});
+
+/* ====================================================================== */
+/* ====================  REFERENCE ATLAS (db explorer)  ================== */
+/* Browses the LIVE data/reference.sqlite via sql.js (WASM). Lazy-loaded   */
+/* on first tab open. Navigation = follow the joins; the trail records the */
+/* relational path you walk through the knowledge base.                    */
+
+const AT = { PAGE: 25, db: null, tables: {}, order: [], state: {}, trail: [], size: 0 };
+
+/* anchor-grouped patchbay layout (schema order within each anchor) */
+const AT_GROUPS = [
+  { name:'Members',    glyph:'◆', tables:['members','member_committees','member_social','member_associates','member_holdings','trades'] },
+  { name:'Securities', glyph:'◆', tables:['securities','security_prices','gov_contracts','lobbying','security_sentiment','donors'] },
+  { name:'Principals', glyph:'◆', tables:['principals','principal_associates','principal_social','principal_trades','principal_mentions'] },
+  { name:'Ops',        glyph:'◇', tables:['ingest_log'] },
+];
+/* column -> [target table, target key]: the conventional joins (no FK constraints in the schema) */
+const AT_FK = {
+  bioguide_id:['members','bioguide_id'], recipient_bioguide:['members','bioguide_id'],
+  ticker:['securities','ticker'], company_ticker:['securities','ticker'],
+  principal_id:['principals','id'],
+};
+/* which loader fills an empty table (for the helpful empty-state) */
+const AT_BUILD = {
+  members:'members', member_committees:'members', member_social:'members', member_associates:'members',
+  member_holdings:'holdings', trades:'trades', donors:'donors', securities:'universe',
+  security_prices:'prices', gov_contracts:'contracts', lobbying:'lobbying',
+  security_sentiment:'sentiment', principals:'trump', principal_associates:'trump',
+  principal_social:'trump', principal_trades:'trump',
+};
+
+const atEsc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const qid = s => '"' + String(s).replace(/"/g, '""') + '"';
+const nf  = n => Number(n).toLocaleString();
+
+function atQ(sql, params){
+  const res = AT.db.exec(sql, params || []);
+  if(!res.length) return [];
+  const { columns, values } = res[0];
+  return values.map(row => Object.fromEntries(row.map((v,i)=>[columns[i], v])));
+}
+function atScalar(sql, params){
+  const r = atQ(sql, params);
+  return r.length ? r[0][Object.keys(r[0])[0]] : 0;
+}
+
+/* ---- lazy engine + file load ---- */
+function atLoadSqlJs(){
+  if(window.__sqljs) return window.__sqljs;
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/';
+  window.__sqljs = new Promise((resolve, reject)=>{
+    const s = document.createElement('script');
+    s.src = base + 'sql-wasm.js';
+    s.onload = ()=> initSqlJs({ locateFile: f => base + f }).then(resolve, reject);
+    s.onerror = ()=> reject(new Error('Could not load the SQLite engine (sql.js) from CDN — check your connection.'));
+    document.head.appendChild(s);
+  });
+  return window.__sqljs;
+}
+async function atFetchDb(){
+  let lastErr;
+  for(const p of ['../data/reference.sqlite','data/reference.sqlite','./data/reference.sqlite']){
+    try {
+      const r = await fetch(p);
+      if(r.ok) return await r.arrayBuffer();
+      lastErr = new Error('HTTP ' + r.status + ' · ' + p);
+    } catch(e){ lastErr = e; }
+  }
+  const err = new Error('NO_DB'); err.detail = lastErr; throw err;
+}
+
+async function openAtlas(){
+  const body = document.getElementById('at-body');
+  body.innerHTML = `<div class="at-state"><div class="eg">◇ ◆ ◇</div><h3>Connecting to reference.sqlite…</h3><p>Loading the SQLite engine and reading the knowledge base.</p></div>`;
+  try {
+    const SQL = await atLoadSqlJs();
+    const buf = await atFetchDb();
+    AT.db = new SQL.Database(new Uint8Array(buf));
+    AT.size = buf.byteLength;
+    atIntrospect();
+    atRenderRibbon();
+    atRenderSchema();
+    // land on a non-empty table that has outbound join columns, so the FK chips
+    // and the wired trail are demonstrable on first view; fall back gracefully.
+    const hasFk = t => AT.tables[t].cols.some(col => { const m = AT_FK[col.name]; return m && !(m[0] === t && m[1] === col.name); });
+    const first = AT.order.find(t => AT.tables[t].count > 0 && hasFk(t))
+               || AT.order.find(t => AT.tables[t].count > 0) || AT.order[0] || 'members';
+    atSelect(first);
+  } catch(err){ atFail(err); }
+}
+function atFail(err){
+  const body = document.getElementById('at-body');
+  if(err && err.message === 'NO_DB'){
+    body.innerHTML = `<div class="at-state"><div class="eg">◇ — ◆</div>
+      <h3>Serve the repo to browse the live database</h3>
+      <p>Browsers won't read <code>data/reference.sqlite</code> from a <code>file://</code> page.
+      From the repo root run <code>python -m http.server</code>, then open
+      <code>http://localhost:8000/web/dashboard.html</code> and reopen this tab.</p></div>`;
+  } else {
+    body.innerHTML = `<div class="at-state"><div class="eg">!</div><h3>Couldn't open the atlas</h3><p>${atEsc((err && err.message) || err)}</p></div>`;
+  }
+  document.getElementById('at-pager').innerHTML = '';
+  atlasDone = false; // allow a retry after the user starts a server / reloads
+}
+
+/* ---- introspection ---- */
+function atIntrospect(){
+  const present = atQ(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).map(r=>r.name);
+  const known = AT_GROUPS.flatMap(g=>g.tables);
+  const ordered = known.filter(n=>present.includes(n)).concat(present.filter(n=>!known.includes(n)));
+  AT.tables = {}; AT.order = [];
+  for(const name of ordered){
+    AT.tables[name] = {
+      count: atScalar(`SELECT COUNT(*) FROM ${qid(name)}`),
+      cols: atQ(`PRAGMA table_info(${qid(name)})`).map(c=>({ name:c.name, type:c.type, pk:!!c.pk })),
+    };
+    AT.order.push(name);
+  }
+}
+
+/* ---- ribbon + schema rail ---- */
+function atRenderRibbon(){
+  const tcount = AT.order.length;
+  const rows = AT.order.reduce((s,n)=>s + AT.tables[n].count, 0);
+  const kb = Math.round(AT.size / 1024);
+  document.getElementById('at-tablabel').textContent = tcount + ' tables';
+  document.getElementById('at-rib').innerHTML =
+    `<div class="rib"><div class="rib-k">database</div><div class="rib-v">reference<small>.sqlite</small></div></div>
+     <div class="rib"><div class="rib-k">tables</div><div class="rib-v">${tcount}</div></div>
+     <div class="rib"><div class="rib-k">total rows</div><div class="rib-v">${nf(rows)}</div></div>
+     <div class="rib"><div class="rib-k">on disk</div><div class="rib-v">${nf(kb)}<small> KB</small></div></div>
+     <div class="rib grow"><div class="rib-k">anchors</div><div class="rib-v">members · securities · principals</div></div>`;
+}
+function atRenderSchema(){
+  const max = Math.max(1, ...AT.order.map(n=>AT.tables[n].count));
+  const groups = AT_GROUPS.map(g=>({ ...g, tables: g.tables.filter(n=>AT.tables[n]) }));
+  const placed = new Set(groups.flatMap(g=>g.tables));
+  const left = AT.order.filter(n=>!placed.has(n));
+  if(left.length) groups.push({ name:'Other', glyph:'◇', tables:left });
+  document.getElementById('at-schema').innerHTML = groups.filter(g=>g.tables.length).map(g=>{
+    const rows = g.tables.map(n=>{
+      const c = AT.tables[n].count;
+      const w = c ? Math.max(5, Math.sqrt(c/max) * 100) : 0;
+      return `<button class="at-tbl ${c?'':'empty'}" data-table="${n}">
+        <span class="at-tname">${n}</span><span class="at-tcount">${nf(c)}</span>
+        <span class="at-tbar"><i style="width:${w}%"></i></span></button>`;
+    }).join('');
+    return `<div class="at-grp"><div class="at-grp-hd"><span class="gl">${g.glyph}</span>${g.name}<span class="gn">${g.tables.length}</span></div>${rows}</div>`;
+  }).join('');
+}
+
+/* ---- selection + trail ---- */
+function atSelect(table, opts){
+  opts = opts || {};
+  AT.state = { table, filterCol: opts.filterCol || null, filterVal: opts.filterVal ?? null, page: 0, q: '', mode: 'table' };
+  if(opts.push) AT.trail.push({ table, filterCol: AT.state.filterCol, filterVal: AT.state.filterVal, label: opts.label || table, kind: opts.kind || 'table' });
+  else AT.trail = [{ table, filterCol: null, filterVal: null, label: table, kind: 'table' }];
+  document.querySelectorAll('.at-tbl').forEach(b=> b.classList.toggle('sel', b.dataset.table === table));
+  document.getElementById('at-q').value = '';
+  closeSqlPanel();
+  renderTrail();
+  renderMain();
+}
+function renderTrail(){
+  const crumbs = AT.trail.map((c,i)=>{
+    const here = i === AT.trail.length - 1;
+    const k = (c.kind && c.kind !== 'table') ? `<span class="ck">${atEsc(c.kind)}</span>` : '';
+    const dot = here ? '<span class="dot" aria-hidden="true"></span>' : '';
+    return `<button class="at-crumb ${here?'here':''}" data-i="${i}" ${here?'aria-current="true"':''}>${dot}${k}<span>${atEsc(c.label)}</span></button>`;
+  }).join('<span class="at-link" aria-hidden="true"></span>');
+  document.getElementById('at-trail').innerHTML = `<span class="at-seed">trail</span>${crumbs}`;
+}
+
+/* ---- main grid ---- */
+function atWhere(){
+  const { filterCol, filterVal, q, table } = AT.state;
+  const cols = AT.tables[table].cols.map(c=>c.name);
+  const clauses = [], params = [];
+  if(filterCol){ clauses.push(`${qid(filterCol)} = ?`); params.push(filterVal); }
+  if(q && q.trim()){
+    const like = '%' + q.trim() + '%';
+    clauses.push('(' + cols.map(c=>`CAST(${qid(c)} AS TEXT) LIKE ?`).join(' OR ') + ')');
+    cols.forEach(()=>params.push(like));
+  }
+  return { clause: clauses.length ? ' WHERE ' + clauses.join(' AND ') : '', params };
+}
+function atFk(col, curTable){
+  const m = AT_FK[col];
+  if(!m) return null;
+  const [table, key] = m;
+  if(!AT.tables[table]) return null;
+  if(table === curTable && key === col) return null; // a table's own PK isn't a link
+  return { table, key };
+}
+function atCell(col, val, curTable){
+  if(val === null || val === undefined) return '<span class="at-null">null</span>';
+  const fk = atFk(col, curTable);
+  if(fk && String(val).length){
+    return `<button class="at-fk" data-fk-table="${fk.table}" data-fk-key="${fk.key}" data-fk-val="${atEsc(val)}">${atEsc(val)}<span class="arl" aria-hidden="true">↳</span></button>`;
+  }
+  if(typeof val === 'number') return `<span class="at-num">${atEsc(val)}</span>`;
+  if(val instanceof Uint8Array) return `<span class="at-null">blob ${val.length}b</span>`;
+  return atEsc(val);
+}
+function atGrid(columns, rows, curTable, metaMap){
+  const thead = columns.map(c=>{
+    const m = metaMap && metaMap[c];
+    const ty = m ? `<span class="ty">${atEsc((m.type||'').toLowerCase() || '·')}</span>` : '';
+    const pk = m && m.pk ? '<span class="pk">PK</span>' : '';
+    return `<th>${atEsc(c)}${ty}${pk}</th>`;
+  }).join('');
+  const tbody = rows.map(r=> '<tr>' + r.map((v,i)=>`<td>${atCell(columns[i], v, curTable)}</td>`).join('') + '</tr>').join('');
+  return `<div class="at-tablewrap"><table class="at-data"><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table></div>`;
+}
+function atPager(total){
+  const ps = AT.PAGE, pg = AT.state.page, pages = Math.max(1, Math.ceil(total/ps));
+  const a = total ? pg*ps + 1 : 0, b = Math.min(total, (pg+1)*ps);
+  return `<div class="at-pager"><span>rows ${nf(a)}–${nf(b)} of ${nf(total)}</span>
+    <button data-pg="0" ${pg<=0?'disabled':''} aria-label="first page">⏮</button>
+    <button data-pg="${pg-1}" ${pg<=0?'disabled':''} aria-label="previous page">‹</button>
+    <button data-pg="${pg+1}" ${pg>=pages-1?'disabled':''} aria-label="next page">›</button>
+    <button data-pg="${pages-1}" ${pg>=pages-1?'disabled':''} aria-label="last page">⏭</button></div>`;
+}
+function atEmptyTable(table){
+  if(table === 'principal_mentions')
+    return `<div class="at-state"><div class="eg">◇</div><h3>No rows yet</h3><p><code>principal_mentions</code> needs a social-sentiment feed — flagged best-effort, NULL until a free source is wired.</p></div>`;
+  if(table === 'ingest_log')
+    return `<div class="at-state"><div class="eg">◇</div><h3>No ingest runs logged</h3><p>Every loader appends a row here. Run any build to populate it.</p></div>`;
+  const src = AT_BUILD[table];
+  const cmd = src ? `python -m src.dataset.build --source ${src}` : `python -m src.dataset.build --source all`;
+  return `<div class="at-state"><div class="eg">◆ ◇</div><h3>No rows yet</h3><p>Populate <code>${atEsc(table)}</code> by running<br><code>${atEsc(cmd)}</code><br>then reopen this tab.</p></div>`;
+}
+function renderMain(){
+  const body = document.getElementById('at-body'), pager = document.getElementById('at-pager');
+  const { table } = AT.state, meta = AT.tables[table];
+  document.getElementById('at-title').textContent = table;
+  document.getElementById('at-sub').textContent = `${meta.cols.length} columns · ${nf(meta.count)} rows`;
+  if(meta.count === 0){
+    body.innerHTML = atEmptyTable(table);
+    pager.innerHTML = '';
+    document.getElementById('at-count').textContent = '0 rows';
+    return;
+  }
+  const w = atWhere();
+  const total = atScalar(`SELECT COUNT(*) FROM ${qid(table)}${w.clause}`, w.params);
+  document.getElementById('at-count').textContent = `${nf(total)} ${total===1?'row':'rows'}`;
+  if(total === 0){
+    body.innerHTML = `<div class="at-state"><div class="eg">⌕</div><h3>No rows match</h3><p>Nothing in <code>${atEsc(table)}</code> matches this filter. Clear the search to see all ${nf(meta.count)} rows.</p></div>`;
+    pager.innerHTML = '';
+    return;
+  }
+  const res = AT.db.exec(`SELECT * FROM ${qid(table)}${w.clause} LIMIT ${AT.PAGE} OFFSET ${AT.state.page * AT.PAGE}`, w.params);
+  const { columns, values } = res[0];
+  const metaMap = Object.fromEntries(meta.cols.map(c=>[c.name, { type:c.type, pk:c.pk }]));
+  body.innerHTML = atGrid(columns, values, table, metaMap);
+  pager.innerHTML = atPager(total);
+}
+
+/* ---- follow a join: jump to the referenced row, push a trail crumb ---- */
+function atLabelFor(table, key, val){
+  const named = { members:'full_name', securities:'name', principals:'name' }[table];
+  if(named){
+    const r = atQ(`SELECT ${qid(named)} AS n FROM ${qid(table)} WHERE ${qid(key)} = ? LIMIT 1`, [val]);
+    if(r.length && r[0].n) return r[0].n;
+  }
+  return val;
+}
+
+/* ---- ad-hoc SQL ---- */
+const atSqlBtn = document.getElementById('at-sqlbtn');
+const atSqlPanel = document.getElementById('at-sqlpanel');
+function closeSqlPanel(){ atSqlPanel.classList.remove('open'); atSqlBtn.classList.remove('on'); atSqlBtn.setAttribute('aria-expanded','false'); }
+atSqlBtn.addEventListener('click', ()=>{
+  const open = atSqlPanel.classList.toggle('open');
+  atSqlBtn.classList.toggle('on', open);
+  atSqlBtn.setAttribute('aria-expanded', String(open));
+  if(open) document.getElementById('at-sqltext').focus();
+});
+function atRunSql(){
+  const text = document.getElementById('at-sqltext').value.trim();
+  const body = document.getElementById('at-body'), pager = document.getElementById('at-pager');
+  pager.innerHTML = '';
+  if(!text) return;
+  let res;
+  try { res = AT.db.exec(text); }
+  catch(err){
+    body.innerHTML = `<div class="at-err">SQL error: ${atEsc(err.message)}</div>`;
+    document.getElementById('at-count').textContent = 'error';
+    return;
+  }
+  AT.state.mode = 'sql';
+  AT.trail = [{ table:null, label:'query', kind:'sql' }];
+  document.querySelectorAll('.at-tbl').forEach(b=> b.classList.remove('sel'));
+  renderTrail();
+  document.getElementById('at-title').textContent = 'query result';
+  if(!res.length){
+    body.innerHTML = `<div class="at-state"><div class="eg">✓</div><h3>Statement ran</h3><p>No rows returned.</p></div>`;
+    document.getElementById('at-sub').textContent = 'ad-hoc query';
+    document.getElementById('at-count').textContent = '0 rows';
+    return;
+  }
+  const { columns, values } = res[0];
+  document.getElementById('at-sub').textContent = `${columns.length} columns`;
+  document.getElementById('at-count').textContent = `${nf(values.length)} ${values.length===1?'row':'rows'}${values.length>500?' · showing 500':''}`;
+  body.innerHTML = atGrid(columns, values.slice(0,500), null, null);
+}
+document.getElementById('at-runsql').addEventListener('click', atRunSql);
+document.getElementById('at-sqltext').addEventListener('keydown', e=>{ if((e.metaKey||e.ctrlKey) && e.key==='Enter') atRunSql(); });
+
+/* ---- delegated interactions ---- */
+let atQTimer;
+document.getElementById('at-q').addEventListener('input', e=>{
+  clearTimeout(atQTimer);
+  const v = e.target.value;
+  atQTimer = setTimeout(()=>{ AT.state.q = v; AT.state.page = 0; renderMain(); }, 180);
+});
+document.getElementById('at-schema').addEventListener('click', e=>{
+  const b = e.target.closest('.at-tbl'); if(!b) return;
+  atSelect(b.dataset.table);
+});
+document.getElementById('at-pager').addEventListener('click', e=>{
+  const b = e.target.closest('button[data-pg]'); if(!b || b.disabled) return;
+  AT.state.page = +b.dataset.pg;
+  renderMain();
+});
+document.getElementById('at-body').addEventListener('click', e=>{
+  const b = e.target.closest('.at-fk'); if(!b) return;
+  const { fkTable, fkKey, fkVal } = b.dataset;
+  atSelect(fkTable, { filterCol: fkKey, filterVal: fkVal, push: true, label: atLabelFor(fkTable, fkKey, fkVal), kind: fkKey });
+});
+document.getElementById('at-trail').addEventListener('click', e=>{
+  const b = e.target.closest('.at-crumb'); if(!b) return;
+  const i = +b.dataset.i, c = AT.trail[i];
+  if(!c || !c.table || i === AT.trail.length - 1) return;
+  AT.trail.length = i + 1;
+  AT.state = { table: c.table, filterCol: c.filterCol, filterVal: c.filterVal, page: 0, q: '', mode: 'table' };
+  document.querySelectorAll('.at-tbl').forEach(x=> x.classList.toggle('sel', x.dataset.table === c.table));
+  document.getElementById('at-q').value = '';
+  renderTrail();
+  renderMain();
+});
+</script>
+</body>
+</html>

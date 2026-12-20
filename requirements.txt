@@ -1,0 +1,14 @@
+quiverquant
+mcp==1.28.0  # 2.0 removed/renamed mcp.client.streamable_http streamablehttp_client
+pandas
+pyarrow
+python-dotenv
+pyyaml
+pytest
+rapidfuzz
+fastapi
+uvicorn[standard]
+sse-starlette
+httpx
+rich
+anthropic  # research ladder (src/research/ladder.py); needs ANTHROPIC_API_KEY in the env file

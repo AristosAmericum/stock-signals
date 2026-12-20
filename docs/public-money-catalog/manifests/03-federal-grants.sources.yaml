@@ -1,0 +1,333 @@
+# Chapter 03 — Federal grants, loans, subsidies (money to companies WITHOUT a procurement)
+# Spec: docs/superpowers/specs/2026-09-11-public-money-catalog-design.md (§3 row 03, §5 rubric, §6 schema)
+# composite = 2*lead + 2*uniqueness + 2*materiality + cleanliness + build_cost (max 40)
+# tier: P0 >=30 (and verified), P1 20-29, P2 <20. Sorted P0 -> P2.
+# Mapping / materiality / fiscal-calendar mechanics: see 00-cross-cutting.md (not repeated here).
+# Market caps for materiality_basis = EDGAR dei:EntityCommonStockSharesOutstanding (last 10-Q/10-K before
+# the event) x prior-day close from data/reference.sqlite security_prices; "now" caps = securities.market_cap (2026-06-19).
+# All endpoints fetched 2026-09-11 unless verified says otherwise.
+
+- id: exim_pipeline
+  name: Export-Import Bank — LOI -> application -> Federal Register final-commitment notice -> Board authorization
+  provider: Export-Import Bank of the United States (EXIM); Federal Register (GPO/OFR) for the pre-vote notice
+  endpoint: "FR notices (machine-readable, pre-vote): https://www.federalregister.gov/api/v1/documents.json?conditions[term]=%22Application+for+Final+Commitment%22&conditions[agencies][]=export-import-bank&order=newest ; raw text per doc: https://www.federalregister.gov/documents/full_text/text/<yyyy/mm/dd>/<docnum>.txt ; authorizations (post-vote) CSV: data.gov catalog org 'exim' dataset 'Authorizations From 10/01/2006 Thru <FY end>' ; LOIs: company 8-K/PR only (EXIM does not publish LOIs)"
+  access: "free"  # FR API anonymous (1,000 req/hr); data.gov anonymous CSV; no EXIM API
+  cadence: "event: FR notice ~25-day comment window before the Board vote; 10-25 notices/yr (> $100M transactions only); authorizations CSV refreshed quarterly/annually"
+  history: "FR notices searchable from 1994 via API; authorizations dataset FY2007-present (all sizes)"
+  measures: "per notice: reference AP#, obligor, guarantor, principal supplier, description of items, term, comment deadline; amount only as '> $100 million'. Authorizations: exporter/borrower, product, amount, decision date, program (MMIA / CTEP)"
+  mechanisms: [pipeline, award]
+  levels: [federal]
+  lead_thesis: "The notice is the last public step before a Board vote (25 d) and the first place EXIM ITSELF names the obligor; the earlier LOI (1-2 yrs before) is disclosed only by the applicant. Under 'Make More in America' the obligors are increasingly domestic listed small caps (critical minerals, space) for which the loan is a multiple of market cap. Supplier-side: aircraft/loco notices name Boeing/GE/Wabtec (large caps, low materiality)"
+  lead_time: "notice -> Board vote 25-60 days (Perpetua: notice 2026-03-30, approval 2026-05-21); LOI -> approval 1-2 years"
+  tickers: [PPTA, NB, FLY, WAB, BA]
+  mapping: "named in document (obligor / guarantor / principal supplier) -> resolve; LOIs need an 8-K/PR scan (EDGAR FTS 'Export-Import Bank' + 'letter of interest')"
+  materiality_basis: "PPTA LOI 2024-04-08 $1.8B vs ~$0.31B pre-announcement cap (64.1M sh x $4.76) = ~5.9x, +32% day-of; PPTA FR notice 2026-03-30 (close $25.31 -> $29.52 two days later, +17%) then $2.9B Board approval 2026-05-21 vs $3.3B cap (125.1M sh x $26.7) = 87%, -3% day-of; NB LOI 2023-03-06 $800M vs $0.27B cap (28.2M sh x $9.45) = ~3.0x, +7% on 6x volume"
+  signal_sketch: "stage rows per AP#/obligor: loi (company PR) -> application -> fr_notice -> board_approval (authorizations CSV) -> disbursement; per-ticker value = tanh(amount / market_cap) x stage weight (loi 1.0, fr_notice 0.8, approval 0.4) with 60-day decay; supplier-named notices score the supplier at 0.2 x (amount/market_cap)"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency='EXIM', notice_id=AP#, stage in {loi, application, fr_notice, approval, disbursement}, est_value, incumbent_ticker=obligor ticker, published_at=FR publication_date, url); approvals also -> gov_contracts(source='exim')"
+  ladder_fit: "data_landed L4: 'EXIM final-commitment notice <AP#>: obligor <name> (<ticker?>), Board vote ~<comment deadline + ~30d>' — L4 because mapping the obligor to a listed parent and recovering the $ from the prior LOI needs EDGAR FTS + USAspending tools; LOI 8-Ks by listed obligors -> data_landed L3"
+  scores: {lead: 5, uniqueness: 4, materiality: 5, cleanliness: 4, build_cost: 3}
+  composite: 35
+  tier: P0
+  validation: "event study CAR(-5,+20) around (a) the LOI 8-K date and (b) the FR notice date for listed obligors vs matched controls (same GICS industry, cap within 0.5-2x, no federal financing); pre-registered pass = mean CAR(0,+20) > 0 at both stages with (a) > (b); secondary: CAR around Board approval expected ~0 (already priced; PPTA -3%). Universe 2019-2026 gives ~15-25 listed-obligor events; too few for significance alone -> pool with doe_lpo_edf stages"
+  verified: "yes 2026-09-11 (FR API: 20 notices since 2025-01-01 parsed, obligors incl. Perpetua Resources Idaho Inc. 2026-03-30, Firefly Aerospace 2026-07-27, Mesabi Metallics, Grupo Mexico Transportes/supplier Wabtec, 6 Boeing airline deals; data.gov CSV NOT fetched: catalog.data.gov API + dataset page returned 404/Not Found from this box)"
+  caveats: "only transactions > $100M get a notice; amount is not disclosed in the notice (recover from the LOI PR); obligor is often an SPV ('Legally Independent Delaware Entity', 'SPV/Astranis') -> guarantor line is the mappable name; most notices are foreign airlines buying Boeing (materiality ~0 for BA); LOIs are non-binding and applicants publicize them selectively; data.gov dataset slug changes each FY"
+
+- id: doe_grant_selections
+  name: DOE grant / cooperative-agreement selections (OCED, MESC/CMEI, IEDO, ARDP) -> award -> milestone disbursement
+  provider: U.S. Department of Energy (OCED, Office of Critical Minerals & Energy Innovation / MESC, ARDP); USAspending for the award stage
+  endpoint: "selections: https://www.energy.gov/cmei/oced/listings/oced-news (news listing, HTML) ; https://www.energy.gov/cmei/oced/industrial-demonstrations-program-0 ; https://www.energy.gov/cmei/manufacturing/battery-manufacturing-and-recycling-grants ; award stage: POST https://api.usaspending.gov/api/v2/search/spending_by_award/ with award_type_codes [02,03,04,05], agencies awarding toptier 'Department of Energy', recipient_type_names ['small_business'|'other_than_small_business'] ; disbursement: same rows' outlays"
+  access: "free"  # HTML press pages; USAspending anonymous POST
+  cadence: "event: selection waves 1-3x/yr per program; 'under award' (cooperative agreement) 3-12 months later; USAspending row within 30 days of obligation; outlays monthly"
+  history: "BIL/IRA programs 2022-present; USAspending assistance rows FY2008-present (CFDA 81.xxx)"
+  measures: "recipient, program (CFDA 81.121/81.253/81.255/81.009), federal share, cost share, project description, state; USAspending adds UEI, obligated vs outlayed, period of performance"
+  mechanisms: [pipeline, award, outlay, recompete_risk]
+  levels: [federal]
+  lead_thesis: "'Selected for award negotiation' is public 3-12 months before the cooperative agreement is signed and 1-3 years before cash; for sub-$2B recipients the federal share is 30-200% of market cap. TWO-SIDED since 2025: DOE cancelled/terminated whole selection waves (May and Oct 2025 OCED cancellations) so the same feed emits bearish events"
+  lead_time: "selection -> agreement 3-12 months; agreement -> first outlay 6-18 months"
+  tickers: [CENX, SLI, ABAT, LAC, ALB, X, NUE]
+  mapping: "named in document (recipient, often a project SPV or JV: 'SWA Lithium LLC' -> Standard Lithium 55% / Equinor 45%) -> resolve; USAspending recipient_parent_uei -> parent -> ticker (chapter 00)"
+  materiality_basis: "CENX selection 2024-03-25 $500M vs $1.23B cap (92.7M sh x $13.22) = 41%, +12% over 3 days; under award 2025-01 (USAspending row $500M CFDA 81.255 start 2025-01-01); SLI/Equinor JV selection 2024-09-20 $225M vs $0.23B SLI cap (183.9M sh x $1.26) = 97% gross / ~53% for SLI's share, +33% over 2 days; ABAT selection 2024-09-23 $150M vs $75M cap (72.0M sh x $1.04) = 200%, -14% day-of, then $144M contract 2024-12-18 on 70x volume, +26% next day"
+  signal_sketch: "stage rows: selection -> under_award (USAspending obligation) -> outlay -> cancellation; value = tanh(federal_share / market_cap) x stage weight (selection 1.0, award 0.5, outlay 0.2), cancellation = -1 x same; 90-day decay; JV shares pro-rated by disclosed ownership"
+  pipeline_fit: "gov_pipeline(stage in {selection, award, cancellation}) for the press-release stages; gov_contracts(source='usaspending_fabs', agency='DOE', amount=federal share) for the award; gov_outlays for outlays vs obligation"
+  ladder_fit: "data_landed L3: 'DOE <program> selected <recipient> (<ticker>) for up to $<X>M — <Y>% of market cap' when Y >= 10%; cancellations at L3 with sign flipped; below 10% KB-only"
+  scores: {lead: 4, uniqueness: 4, materiality: 5, cleanliness: 5, build_cost: 3}
+  composite: 34
+  tier: P0
+  validation: "event study CAR(-5,+20) around the selection press release for listed recipients (2022-2026, ~40-60 events incl. IDP, MESC battery rounds 1-2, ARDP, hydrogen hubs) vs matched controls; split by federal_share/market_cap bucket (<10%, 10-50%, >50%); second event = USAspending obligation date (expected ~0); third = 2025 cancellation announcements (expected < 0). Confound to control: equity raises within 30 days of selection (ABAT, CENX)"
+  verified: "yes 2026-09-11 (USAspending: X ENERGY $921.7M, CENTURY ALUMINUM $500M, SOUTH32 HERMOSA $123M, TALON NICKEL $114.8M, MITRA $100M rows returned; energy.gov OCED news listing + IDP page 200; the 'selected-and-awarded-projects' redirect target is 404 — no consolidated table)"
+  caveats: "no JSON/CSV of selections — press releases per wave, sometimes only a PDF map; DOE reorganized OCED/MESC into 'CMEI' in 2025 and URLs moved (dead redirects observed); selections are 'for award negotiation' and can be withdrawn by either side (Aspen-style) or cancelled by DOE (2025); JV recipients need ownership pro-rating; recipient names in USAspending are project SPVs"
+
+- id: doe_lpo_edf
+  name: DOE Loan Programs Office / Office of Energy Dominance Financing — conditional commitment -> financial close -> draws
+  provider: U.S. Department of Energy, Office of Energy Dominance Financing (EDF; formerly LPO — Title 17, ATVM, Tribal, §1706 EDF)
+  endpoint: "news (stage announcements): https://www.energy.gov/edf/listings/edf-news ; per-borrower pages: https://www.energy.gov/edf/<borrower-slug> (e.g. /edf/plug-power) ; portfolio: https://www.energy.gov/edf/edf-projects (H5P interactive embed, no table) ; closed loans in USAspending: POST /api/v2/search/spending_by_award/ award_type_codes [07,08] agencies awarding toptier 'Department of Energy' — descriptions carry 'CONDITIONAL COMMITMENT' / 'LOAN <id>'"
+  access: "free"  # HTML; USAspending anonymous
+  cadence: "event: 10-30 announcements/yr; conditional commitment -> close 4-18 months; draws thereafter; USAspending loan rows within 30 days of close (Loan Value + Subsidy Cost)"
+  history: "LPO announcements 2009-present on energy.gov; USAspending loan rows FY2008-present"
+  measures: "borrower, program, principal (loan or guarantee), stage, project description; USAspending: Loan Value (face), Subsidy Cost, CFDA (81.126 Title 17 / 81.127 ATVM)"
+  mechanisms: [pipeline, award, recompete_risk]
+  levels: [federal]
+  lead_thesis: "The conditional commitment is the first public stage and for small/mid-cap borrowers is a multiple of market cap; close and first draw follow 4-18 months later. Two-sided: EDF 'reined in' $83B of Biden-era commitments (2026-01-22: ~$9.5B eliminated, $53B restructured), borrowers withdraw (ASPN 2025-02), and DOE now takes equity/warrants as a draw condition (LAC 2025-09-30, 5%)"
+  lead_time: "conditional commitment -> close 4-18 months (Plug 8 mo, Eos 15 mo, LAC 7 mo); close -> first draw 6-12 months"
+  tickers: [PLUG, EOSE, LAC, ASPN, IONR, NEE, AEP, SO, CEG, RIVN, F]
+  mapping: "named in document (borrower is usually a project SPV 'Plug Power Energy Loan Borrower, LLC', 'Rivian New Horizon LLC') -> parent via press-release title -> resolve; utilities (Georgia Power -> SO) via chapter-00 subsidiary table"
+  materiality_basis: "LAC conditional commitment 2024-03-14 $2.26B vs $0.93B cap (161.8M sh x $5.73) = 2.4x, +13% over 2 days; close 2024-10-28 +12.5% day-of; first-draw/equity-stake terms 2025-09-24..30: +95% then +35%. EOSE CC 2023-08-31 $398.6M vs $0.45B (134.0M sh x $3.37) = 88%, +18% next day then -31% within a week; close 2024-12-03 $303.5M vs $0.63B = 48%. PLUG CC 2024-05-14 $1.66B vs $2.15B (742.6M sh x $2.89) = 77%, +19% day-of on 4x volume; close 2025-01-16 vs $2.47B = 67%. ASPN CC 2024-08-15 $670.6M vs $1.82B (77.1M sh x $23.63) = 37%, +30% over 3 days; withdrawal 2025-02-13 -23%"
+  signal_sketch: "stage rows: conditional_commitment -> close -> draw -> restructure/cancel/withdraw; value = tanh(principal / market_cap) x stage weight (CC 1.0, close 0.4, draw 0.2), negative for cancel/withdraw/restructure-with-equity; 90-day decay; utilities (> $20B cap) score ~0 by construction"
+  pipeline_fit: "gov_pipeline(agency='DOE-EDF', stage in {conditional_commitment, close, draw, cancelled, withdrawn}, est_value=principal, incumbent_ticker=parent) ; closed loans also -> gov_contracts(source='usaspending_loans', amount=Loan Value)"
+  ladder_fit: "data_landed L3: 'DOE EDF conditional commitment $<X>M to <borrower> (<ticker>) — <Y>% of market cap' when Y >= 10%; cancellations/withdrawals L3 sign-flipped; utility-scale (Y < 1%) KB-only"
+  scores: {lead: 4, uniqueness: 3, materiality: 5, cleanliness: 5, build_cost: 3}
+  composite: 32
+  tier: P0
+  validation: "event study CAR(-5,+20) around the conditional-commitment announcement for listed borrowers 2021-2026 (~25 events; add 2009-2016 ATVM/1705 era for ~15 more) vs matched controls, by principal/market_cap bucket; second window around close (expect ~0-positive), third around cancel/withdraw (expect < 0). Must control for the equity raise that typically follows a CC within 30 days (PLUG ATM, EOSE) — measure CAR ex-dilution or exclude raise days"
+  verified: "yes 2026-09-11 (EDF news listing: NextEra Duane Arnold $1.9B close 2026-09-08, AEP Texas $3.26B close 2026-07-08, SHINE Chrysalis $263M CC 2026-04-09, Georgia/Alabama Power $26.5B 2026-02-25; USAspending loans: BLUEOVAL SK $27.6B, Georgia Power $22.4B, Rivian New Horizon $9.98B, Consumers Energy 'CONDITIONAL COMMITMENT' $5.23B rows)"
+  caveats: "no JSON/RSS — HTML listing scrape (energy.gov/edf/rss 404); portfolio page is an interactive H5P embed with no data table; CC amounts are 'up to' and shrink at close (Eos $398.6M -> $303.5M); 2025-26 EDF favours utilities/nuclear (multi-$B to > $50B caps = immaterial) — small-cap flow was a 2023-2024 phenomenon that may not recur; KB price history for WOLF pre-2025-09 is flat (1.54) — a KB artefact from the Chapter-11 re-listing, exclude"
+
+- id: chips_awards
+  name: CHIPS Program Office / CHIPS R&D Office — PMT or LOI -> definitive agreement -> milestone disbursement
+  provider: U.S. Department of Commerce, NIST CHIPS for America
+  endpoint: "awards page: https://www.nist.gov/chips/chips-program-office-awards (4 pages, text blocks) ; news: https://www.nist.gov/chips/chips-news-releases ; RSS: https://www.nist.gov/news-events/news/rss.xml (all NIST; filter title for 'CHIPS')"
+  access: "free"  # HTML + RSS
+  cadence: "event: 1-4 announcements/month in 2024-2026; PMT/LOI -> definitive agreement 3-12 months; disbursements milestone-based over years"
+  history: "first PMT 2023-12 (BAE); ~40 manufacturing awards + 2026 R&D awards (CRDO LOIs 2026-07-29, finalizations 2026-09)"
+  measures: "company, site, direct funding 'up to $X', loans (some), stage (proposed vs final), project description; 2026 R&D awards carry a 'minority, non-controlling equity stake' condition"
+  mechanisms: [pipeline, award, recompete_risk]
+  levels: [federal]
+  lead_thesis: "The PMT/LOI is the first public stage; the final award is 3-12 months later and cash follows milestones. Headline for Intel/TSMC/Micron (crowded), obscure for the tail (Aeluma, IntelliEPI, Multibeam, Edwards Vacuum, Coherent, MACOM) where funding is 5-50% of cap. Two-sided: the 2025 renegotiations and Wolfspeed's Chapter 11 show PMTs are not cash"
+  lead_time: "PMT/LOI -> final award 3-12 months; final -> first disbursement 6-24 months"
+  tickers: [WOLF, ALMU, QBTS, GFS, COHR, MTSI, AMKR, SKYT, ENTG, MCHP, ADI, MU, INTC]
+  mapping: "named in document -> resolve (subsidiaries: 'Edwards Vacuum' -> Atlas Copco (Stockholm), 'Sumika' -> Sumitomo Chemical (Tokyo) — many recipients are foreign-listed or private)"
+  materiality_basis: "WOLF PMT 2024-10-15 $750M direct funding vs ~$1.45B cap (126.9M sh x ~$11.4 prior close) = 52%, +9% day-of (intraday +23%); never finalized — Chapter 11 2025-06. ALMU CRDO LOI 2026-07-29 up to $30M vs $443M cap (KB 2026-06) = 7%. QBTS R&D award finalized 2026-09-08 $100M vs $9.1B = 1%. Mid-caps: MTSI $70M proposed vs ~$10B = 0.7%; AMKR $407M vs $22B = 2%"
+  signal_sketch: "stage rows: pmt/loi -> final -> disbursement -> renegotiated/terminated; value = tanh(funding / market_cap) x stage weight (pmt 1.0, final 0.5, disbursement 0.2); negative for termination; 90-day decay; large caps (> $20B) ~0"
+  pipeline_fit: "gov_pipeline(agency='DOC-CHIPS', stage in {pmt, loi, final, disbursement, terminated}, est_value, incumbent_ticker) ; finals also -> gov_contracts(source='chips')"
+  ladder_fit: "data_landed L3: 'CHIPS PMT/LOI up to $<X>M to <company> (<ticker>) — <Y>% of market cap' when Y >= 5%; large-cap awards KB-only (crowded)"
+  scores: {lead: 4, uniqueness: 3, materiality: 4, cleanliness: 5, build_cost: 4}
+  composite: 31
+  tier: P0
+  validation: "event study CAR(-5,+20) around PMT/LOI dates for listed recipients under $10B cap (2023-12..2026, ~20 events) vs matched semicap/compound-semi controls; second window around finalization (expect ~0); third around the 2025 renegotiation headlines. Small N -> pool with doe_grant_selections under a common 'federal selection stage' hypothesis"
+  verified: "yes 2026-09-11 (awards page: Micron, Edwards Vacuum $18M, Infinera $93M, GlobalFoundries $1.45B/$125M, Corning $32M final; Sumika $52.1M, Coherent $79M, ADI $105M, IntelliEPI $10.3M, MACOM $70M proposed; news: SandboxAQ $500M 2026-06, 7 CRDO LOIs $874M 2026-07-29 incl. GlobalFoundries $300M, Aeluma $30M; D-Wave $100M finalized 2026-09-08; NIST RSS 200)"
+  caveats: "awards page has no dates or JSON — dates come from the news release; disbursement tranches are not disclosed publicly (only 'milestone-based'); 2025-2026 awards attach equity stakes (dilutive — sign is ambiguous); Wolfspeed shows a PMT can be worth zero; foreign-parent recipients (GlobalWafers, Absolics/SKC, Samsung, SK hynix) are unmappable to RH-tradable tickers"
+
+- id: barda_aspr_nextgen
+  name: BARDA / ASPR medical-countermeasure awards (Project NextGen, RRPV consortium, BAA contracts, procurement of stockpile products)
+  provider: HHS Administration for Strategic Preparedness and Response (ASPR) / BARDA; Rapid Response Partnership Vehicle (RRPV) consortium
+  endpoint: "newsroom: https://www.aspr.gov/news-updates/newsroom (HTML, no RSS) ; portfolio: https://www.medicalcountermeasures.gov/barda ; USAspending contracts: POST /api/v2/search/spending_by_award/ award_type_codes [A,B,C,D] keywords ['BARDA'] (sub-agency 'Office of Assistant Secretary for Preparedness and Response') ; company 8-K (EDGAR) for RRPV/consortium awards"
+  access: "free"
+  cadence: "event: 20-60 awards/yr; RRPV awards announced by HHS + company same day; stop-work/termination letters disclosed by the company (8-K) within 4 business days"
+  history: "BARDA 2006-present in USAspending; Project NextGen 2023-2026; RRPV 2023-present"
+  measures: "recipient, ceiling ('valued up to $X'), initial funded tranche, product/indication, vehicle (contract / OTA / RRPV project agreement); USAspending: obligated $ per modification"
+  mechanisms: [award, recompete_risk, outlay]
+  levels: [federal]
+  lead_thesis: "For micro-cap vaccine/antiviral names a NextGen or BAA award is 1-4x market cap and the announcement IS the first public stage (BAAs and RRPV RFPs never name the winner). The reverse is equally material: 2025 stop-work orders and terminations for convenience (GeoVax 2025-04-11, Vaxart Feb-2025 pause) were multi-month overhangs"
+  lead_time: "0 days to the announcement; milestone tranches over 1-3 years (Vaxart: $65.7M of $453M funded up-front)"
+  tickers: [VXRT, GOVX, NVAX, SIGA, EBS, OCGN, TNXP, INO, DNA]
+  mapping: "named in document -> resolve; consortium (RRPV) awards are NOT prime awards in USAspending (Vaxart: zero prime or sub-award rows) — the HHS press release / company 8-K is the only structured trace"
+  materiality_basis: "VXRT RRPV/NextGen award 2024-06-13 up to $453M vs $134M cap (176.8M sh x $0.758) = 3.4x (initial tranche $65.7M = 49%); day-of close flat on 27x volume, next day -24% on 117x volume (sold into / offering) — sign NOT reliably positive. GOVX NextGen 2024-06 $24.3M initial / up to $45M vs ~$10-20M cap = >100%; stop-work 2025-04-11 (terminated for convenience). Large-cap comparators: Regeneron NextGen $326M vs > $80B = 0.4%"
+  signal_sketch: "award rows: value = tanh(ceiling / market_cap) x 1.0 at announcement, but treat sign as a HYPOTHESIS (study first: micro-cap awards were sold within 48h in 2024); stop_work/termination = -1 x tanh(remaining ceiling / market_cap); 60-day decay"
+  pipeline_fit: "gov_contracts(source='barda', agency='HHS-ASPR', amount=ceiling, detail=vehicle+initial tranche) ; stop-work/termination -> security_sentiment(source='barda_stopwork', signed_value<0)"
+  ladder_fit: "data_landed L3: 'BARDA/RRPV award up to $<X>M to <company> (<ticker>) — <Y>x market cap; initial tranche $<Z>M' when Y >= 25%; stop-work/termination 8-Ks L3 sign-flipped; large-cap awards none"
+  scores: {lead: 3, uniqueness: 3, materiality: 5, cleanliness: 4, build_cost: 3}
+  composite: 29
+  tier: P1
+  validation: "event study CAR(0,+5) and CAR(0,+20) around award announcements for sub-$1B recipients 2020-2026 (~30 events incl. COVID-era) vs matched biotech controls; pre-registered TWO-SIDED test (H0: CAR(0,+5) = 0) given VXRT -24% and GOVX; separate study of stop-work/termination 8-Ks (expect negative CAR(0,+5))"
+  verified: "yes 2026-09-11 (ASPR newsroom listing 200 with 2026-08 SMART Antiviral Prize $150M, 2026-09 STAND awards; USAspending 'BARDA' keyword: Global Health Investment Corp $270M OTA, PPD $126M, Emergent $118.6M, Luminary Labs $100M prize vehicle, Booz Allen $24.9M 2026-02-17; Vaxart RRPV award confirmed absent from USAspending prime + subaward search)"
+  caveats: "no RSS/API on aspr.gov; RRPV/consortium awards are invisible to USAspending (map via 8-K only); 'valued up to' ceilings are 5-10x the funded tranche; BAA solicitations are public months earlier but never name applicants (no pipeline stage to trade); 2025 HHS leadership changes made terminations frequent — the feed is a hazard feed as much as a cash feed"
+
+- id: grants_gov
+  name: Grants.gov — opportunity search (Search2 API) + nightly XML extract (NOFOs, forecasts, CFDA, eligibility)
+  provider: HHS Grants.gov (government-wide funding-opportunity system)
+  endpoint: "POST https://api.grants.gov/v1/api/search2 (JSON; filters keyword, oppStatuses forecasted|posted|closed|archived, eligibilities 22=for-profit non-small / 23=small business, agencies, cfda, fundingInstruments) ; nightly full extract: https://www.grants.gov/xml-extract -> https://prod-grants-gov-chatbot.s3.amazonaws.com/extracts/GrantsDBExtract<YYYYMMDD>v2.zip ; opportunity detail: https://api.grants.gov/v1/api/fetchOpportunity"
+  access: "free"  # no key for search2/extract
+  cadence: "daily (extract nightly); NOFOs posted 3-12 months before award; forecasts up to 12 months before the NOFO"
+  history: "extract covers all opportunities incl. archived (2006-present)"
+  measures: "opportunity number/title, agency, CFDA list, status, open/close dates, estimated total program funding, award ceiling/floor, expected number of awards, eligibility codes, funding instrument (grant / cooperative agreement)"
+  mechanisms: [authorization, pipeline]
+  levels: [federal]
+  lead_thesis: "A NOFO with for-profit eligibility, a large ceiling and few expected awards (e.g. DOE demonstration programs: $500M ceiling, 10 awards) is the earliest public signal that a program will hand cash to companies — but it names NO recipient. Value is as the calendar feeding doe_grant_selections/chips/nih: 'when will the next wave land'. Honestly: most volume is universities/non-profits/states (37 hits for 'manufacturing' with codes 22|23 vs thousands overall) and the NIH/FDA opportunities dominate the for-profit subset"
+  lead_time: "NOFO -> selection 4-12 months; forecast -> NOFO 1-6 months"
+  tickers: []  # program-level; no recipient. Map via prior-round incumbents (doe_grant_selections) or sector -> pure-plays
+  mapping: "program -> incumbent table (prior awards for the same CFDA/program in USAspending FABS) ; sector -> pure-plays for new programs"
+  materiality_basis: "program-level: DOE IDP NOFO 2023-03 ($6B, ~30 awards) -> Century $500M (41% of cap) 12 months later; NIH SBIR omnibus ($2-3M Phase II) vs $20-100M micro-caps = 2-15% but 1,460 R43/R44 FY25-26 awards mostly private"
+  signal_sketch: "calendar rows only: (program, cfda, est_total, ceiling, n_awards, close_date, eligibility_for_profit); derived per-ticker value only through the incumbent table: expected_share = prior-round share x est_total / market_cap, emitted at NOFO close with 180-day decay, capped 0.3"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency, notice_id=opp number, stage in {forecast, posted, closed}, title, est_value=est_total_funding, est_award_date=close+~6mo, incumbent_ticker=NULL, published_at, url)"
+  ladder_fit: "data_landed L2: 'NOFO <number> <title>: $<X>M, for-profit eligible, <n> awards, closes <date>' only when est_total >= $250M and eligibility includes 22/23; otherwise KB-only"
+  scores: {lead: 5, uniqueness: 4, materiality: 2, cleanliness: 1, build_cost: 5}
+  composite: 28
+  tier: P1
+  validation: "lead-lag: NOFO close date -> first selection announcement lag distribution per agency (calibrates the lead_time prior for the P0 sources); no direct price test possible without a recipient — test via the incumbent-table derived signal: CAR(-5,+20) of prior-round incumbents around the NOFO posting date"
+  verified: "yes 2026-09-11 (search2: hitCount 37 for keyword 'manufacturing' eligibilities 22|23 statuses forecasted|posted, rows incl. HHS-NIH PAR-25-383, FDA FOR-FD-24-005; extract link GrantsDBExtract20260911v2.zip HEAD 200 on S3)"
+  caveats: "eligibility codes are self-declared per NOFO and often '99 unrestricted'; est_total_funding frequently blank; the extract is ~100 MB XML nightly; DOE/DOC demonstration programs increasingly run via FOA portals (EERE Exchange, OCED Exchange) mirrored to Grants.gov with a lag; no recipient ever appears here"
+
+- id: nih_reporter_sbir
+  name: NIH RePORTER v2 API (grants incl. SBIR/STTR R43/R44/U44) + SBIR.gov awards API (all 11 agencies)
+  provider: NIH Office of Extramural Research (RePORTER); SBA (SBIR.gov)
+  endpoint: "POST https://api.reporter.nih.gov/v2/projects/search (criteria: fiscal_years, org_names with * wildcard, activity_codes [R43,R44,U44,SB1], award_notice_date range; include_fields; limit 500) ; SBIR: https://api.www.sbir.gov/public/api/awards?agency=HHS&year=2025&rows=100 (docs https://www.sbir.gov/api)"
+  access: "free"  # RePORTER anonymous; SBIR.gov documented as no-key but returns 403 today
+  cadence: "RePORTER weekly refresh; award_notice_date is the grant issue date (public within ~1-2 weeks); SBIR.gov lags agencies by 1-6 months"
+  history: "RePORTER FY1985-present; SBIR.gov 1983-present (220k awards)"
+  measures: "project number, org name, award amount (per FY), activity code, IC, award notice date, title, PI; SBIR: firm, phase, agency, amount, proposal award date"
+  mechanisms: [award, outlay]
+  levels: [federal]
+  lead_thesis: "Non-dilutive cash to listed micro-cap biotechs/devices; an R44/U44 Phase II ($2-3M/yr) or a U01/UG3 ($3-6M/yr) is 2-15% of a $20-100M cap and is rarely press-released, so RePORTER is the first public trace. Materiality collapses above ~$300M cap"
+  lead_time: "0-14 days (notice date -> RePORTER)"
+  tickers: [TNXP, OMER, GOVX, VXRT, OCGN, SIGA, CDXS]
+  mapping: "org_name -> resolve (RePORTER uses legal names, e.g. 'TONIX PHARMACEUTICALS, INC.', 'OMEROS CORPORATION'); SBIR firm names likewise; DUNS/UEI present in RePORTER organization block for the chapter-00 chain"
+  materiality_basis: "OMER U01 2025-03-11 $4.46M FY25 vs ~$0.53B cap (58M sh x $7.04... KB cap $740M 2026-06) = 0.6-0.8%, +14% over 3 days but confounded; TNXP U01 2025-02-26 $0.61M vs $190M = 0.3%. The 1,460 FY25-26 SBIR R43/R44/U44 awards >= $2.2M top out at $2.98M (Enclear, private) — listed recipients under $50M cap would clear 5%, none found among 50 listed micro-caps searched this session"
+  signal_sketch: "per-ticker sum of award_amount over trailing 90 days / market_cap -> tanh(10x); emit only when >= 2% of cap; SBIR Phase II = 1.0 weight, Phase I = 0.3 (option value)"
+  pipeline_fit: "gov_contracts(source='nih_reporter', agency=IC, amount, date=award_notice_date, detail=activity code) — existing table, no schema change"
+  ladder_fit: "data_landed L2: 'NIH <activity> $<X>M to <org> (<ticker>) — <Y>% of market cap' when Y >= 5%; otherwise none"
+  scores: {lead: 2, uniqueness: 4, materiality: 2, cleanliness: 4, build_cost: 5}
+  composite: 25
+  tier: P1
+  validation: "event study CAR(0,+10) around award_notice_date for listed recipients with award/cap >= 2% (2018-2026, likely 50-150 events after mapping) vs matched micro-cap biotech controls; expect small positive drift (non-dilutive cash) — pass = mean CAR(0,+10) > 0, t > 2"
+  verified: "yes 2026-09-11 for RePORTER (1,460 R43/R44/U44 FY25-26 results; wildcard org search returned OMEROS $4.46M, TONIX $0.61M, BIOSIGNAL SOLUTIONS $0.45M); no: SBIR.gov api.www.sbir.gov returns {'message':'Forbidden'} (403) to curl and WebFetch with browser UA/Referer; docs page says 'APIs are currently undergoing maintenance'"
+  caveats: "RePORTER org_names needs exact legal name or trailing '*'; award amounts are per fiscal year, not total; multi-year continuations (type 5) re-appear yearly — dedupe on project serial; SBIR.gov 403 blocks the non-NIH 10 agencies (DoD/DOE/NASA SBIR are larger per award); most recipients private"
+
+- id: usaspending_fabs
+  name: USAspending financial-assistance awards (FABS) — grants, loans, direct payments, insurance to for-profit recipients (API + bulk)
+  provider: U.S. Treasury Bureau of the Fiscal Service (USAspending.gov / DATA Act broker)
+  endpoint: "POST https://api.usaspending.gov/api/v2/search/spending_by_award/ (award_type_codes: 02-05 grants, 06 direct payment, 07 direct loan, 08 guaranteed loan, 09 insurance, 10 other; recipient_type_names ['small_business','other_than_small_business']; program_numbers = CFDA; agencies) ; bulk: POST /api/v2/bulk_download/list_monthly_files/ {agency:'all', fiscal_year, type:'assistance'} -> https://files.usaspending.gov/award_data_archive/FY2026_All_Assistance_Full_<date>.zip (942 MB) + FY(All)_All_Assistance_Delta_<date>.zip"
+  access: "free"  # anonymous POST; no rate limit published (be polite)
+  cadence: "agencies report within 30 days of obligation; monthly full/delta archives (2026-08-06 files current on 2026-09-11); search API dates >= 2007-10-01"
+  history: "FY2008-present via API; FY2001+ via custom download"
+  measures: "Award ID (FAIN), recipient name/UEI/parent UEI, business types, CFDA, obligated amount, Loan Value (face) + Subsidy Cost for 07/08, period of performance, description, awarding/funding agency, place of performance; File C outlays"
+  mechanisms: [award, outlay]
+  levels: [federal]
+  lead_thesis: "Infra: the single structured feed that turns every press-release stage above into a confirmed obligation and later an outlay. Coincident-to-lagging on its own, but (a) loan rows sometimes carry 'CONDITIONAL COMMITMENT' in the description before close and (b) it is the only source that gives amount-by-recipient for programs with no press cycle (USDA, HUD, SBA, EDA)"
+  lead_time: "0 to -30 days (after the obligation); outlays quarterly-monthly behind"
+  tickers: [CENX, LAC, PLUG, RIVN, F, X]
+  mapping: "recipient_uei / recipient_parent_uei -> SAM entity -> SEC company_tickers.json (chapter 00); recipient_name is a project SPV in ~half of large rows"
+  materiality_basis: "as infra: CENTURY ALUMINUM $500M grant row (CFDA 81.255, start 2025-01-01) vs $1.23B cap at selection = 41%; RIVIAN NEW HORIZON $9.98B loan row vs ~$13B cap at CC = 77%; typical grant row to a for-profit is < $5M (immaterial)"
+  signal_sketch: "confirmation layer: match FABS rows to gov_pipeline stage rows by recipient+program; emit 'confirmed' (stage=award) and later 'outlay' events; standalone score for un-piped rows = tanh(amount / market_cap) with 30-day decay, only when >= 5% of cap"
+  pipeline_fit: "gov_contracts(ticker, date, amount, agency, source='usaspending_fabs') for obligations; gov_outlays(level='federal', agency, vendor_name, ticker, period, amount, source='usaspending_fileC') for outlays"
+  ladder_fit: "none for routine rows; data_landed L2 when a for-profit row is >= 25% of market cap and no pipeline stage preceded it (press-cycle-less programs)"
+  scores: {lead: 2, uniqueness: 3, materiality: 3, cleanliness: 3, build_cost: 5}
+  composite: 24
+  tier: P1
+  validation: "as the confirmation layer of the P0 studies (did the selection/commitment become an obligation, and how long after); standalone: CAR(-5,+20) around FABS action_date for un-announced for-profit awards >= 10% of cap — expected ~0 (already public or immaterial) which is the null this chapter needs to confirm"
+  verified: "yes 2026-09-11 (loans 07/08 DOE: BLUEOVAL SK $27.6B, Georgia Power $22.4B, PG&E $15B, Starplus $13.7B, Rivian $9.98B, Consumers Energy $5.23B 'CONDITIONAL COMMITMENT'; grants small_business: X ENERGY $921.7M, SOUTH32 HERMOSA $123M, TALON $114.8M; other_than_small: Amtrak $15.6B, Century Aluminum $500M; monthly assistance archive list + 942 MB Full file HEAD 200)"
+  caveats: "recipient_type_names values are undocumented-ish ('business' returns nothing; use small_business / other_than_small_business); for-profit filter misses SPVs typed as 'other'; loan Subsidy Cost ≠ cash; description text is free-form (search 'CONDITIONAL COMMITMENT' works for DOE only); consortium/OTA sub-recipients (BARDA RRPV) absent; 30-day reporting lag"
+
+- id: fema_openfema
+  name: OpenFEMA — disaster declarations -> mission assignments -> Public Assistance obligations (and FEMA contract vendors via USAspending)
+  provider: FEMA (OpenFEMA API); USAspending for the contractor side
+  endpoint: "https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries ($orderby=declarationDate desc) ; https://www.fema.gov/api/open/v2/MissionAssignments (agency, obligationAmount, dateObligated, stt) ; https://www.fema.gov/api/open/v2/PublicAssistanceFundedProjectsDetails (applicant, federalShareObligated, damageCategoryCode) ; https://www.fema.gov/api/open/v2/PublicAssistanceGrantAwardActivities ; dataset index https://www.fema.gov/api/open/v1/OpenFemaDataSets ; contractors: USAspending contracts, awarding subtier 'Federal Emergency Management Agency' (spending_by_category/recipient)"
+  access: "free"  # OData-style, no key, 1,000 rows/page
+  cadence: "declarations same-day; mission assignments daily; PA obligations weekly-monthly (refreshed 2026-09-10); FEMA contracts via USAspending within 30 days"
+  history: "declarations 1953-present (70k rows); MA 2012-present (44k); PA details 1998-present (849k)"
+  measures: "disaster number/type/state/declaration date; MA agency + obligation $; PA applicant (state/local/tribal/PNP), project $, federal share, category (A debris ... G parks); contract vendors + $ (USAspending)"
+  mechanisms: [authorization, award, outlay]
+  levels: [federal, state, municipal]
+  lead_thesis: "A major DR declaration with Public Assistance + Individual Assistance precedes months of debris-removal, housing-inspection, engineering and temporary-power contracts; the declaration is the earliest dated public step. But the cash goes to governments (PA applicants) and mostly PRIVATE contractors (AshBritt, CrowderGulf, Lima Charlie, Cotton, MLU) — listed exposure is large-cap services (FLR, GD/GDIT, BAE, IBM, ACM, TTEK) where a $100-200M task order is < 2% of cap"
+  lead_time: "declaration -> first MA obligations days; -> PA project obligations 2-12 months; -> contract awards 1-8 weeks"
+  tickers: [FLR, TTEK, ACM, WLDN, BWMN, GD]
+  mapping: "sector -> pure-plays (disaster services) via the USAspending FEMA-vendor incumbent table; PA applicants are governments (no ticker)"
+  materiality_basis: "FEMA contracts FY25-26 top vendors: FLUOR FEDERAL SERVICES $219.8M vs $7.5B cap = 2.9%; GDIT $117.4M vs $95B = 0.1%; Dewberry (private) $113.9M; BAE $106M; small-cap listed disaster names (WLDN $1.3B, BWMN $0.5B) do not appear in the top 15 -> typical event < 1% of a listed cap"
+  signal_sketch: "declaration severity index per event (IA+PA, counties, incident type) x incumbent vendor share from the trailing-3-yr FEMA contract table -> expected $ per vendor / market_cap -> tanh; 120-day decay; PA obligations used as the outlay confirmation"
+  pipeline_fit: "gov_pipeline(level='federal', agency='FEMA', notice_id=disasterNumber, stage='declaration', est_value=NULL, incumbent_ticker per vendor table) ; MA/PA obligations -> gov_outlays(level per applicant)"
+  ladder_fit: "data_landed L2: 'FEMA DR-<n> <state> <incident> declared with PA+IA' only for incident types historically > $1B (hurricane, major flood); otherwise none — mapping is too diffuse"
+  scores: {lead: 3, uniqueness: 3, materiality: 2, cleanliness: 2, build_cost: 5}
+  composite: 23
+  tier: P1
+  validation: "event study CAR(-2,+20) around major DR declarations (PA+IA, >= $1B eventual obligations, 2012-2026, ~40 events) for the FEMA-vendor basket (FLR, TTEK, ACM, WLDN, GD) vs S&P industrials — expect ~0 for large caps; lead-lag of MA+PA obligations vs TTEK/WLDN next-2-quarter revenue surprise"
+  verified: "yes 2026-09-11 (DisasterDeclarationsSummaries v2: DR-4943 KS 2026-09-01; MissionAssignments v2: EM-3651 IN COE-LRD $50,400 obligated 2026-08-19; PublicAssistanceFundedProjectsDetails v2 + GrantAwardActivities v2 rows; dataset index lists 20+ sets; USAspending FEMA vendor ranking returned 15 rows)"
+  caveats: "v1 dataset names are retired (404) — use v2 and the index; field names differ by dataset ($select errors on guesses); PA rows name governments not contractors; contractor $ only via USAspending 30 days later; 2025-2026 FEMA policy (state-led recovery) is shrinking federal PA — history may not extend"
+
+- id: ntia_bead
+  name: NTIA BEAD — state final proposals -> subgrantee awards (ISPs) -> construction spend (equipment vendors)
+  provider: NTIA (Commerce) + 56 state/territory broadband offices; third-party aggregator for cross-state CSV/parquet
+  endpoint: "NTIA: https://www.ntia.gov/funding-programs/internet-all/broadband-equity-access-and-deployment-bead-program/progress-dashboard ; https://broadbandusa.ntia.gov/funding-programs/broadband-equity-access-and-deployment-bead-program ; RSS https://www.ntia.gov/rss.xml ; per-state final-proposal CSVs (NTIA schema fp_subgrantees.csv) on each state broadband office site ; aggregated: https://broadbandexpanded.com/files/data/bead/SUBGRANTEE_20260827.parquet (+ PROJECT, LOCATION; third-party, refreshed 2026-08-27)"
+  access: "free"  # NTIA pages + state CSVs; aggregator is unofficial
+  cadence: "milestone-driven: Benefit-of-the-Bargain round 2025-06 -> provisional awards 2025-H2 -> all 56 final proposals approved 2026-08-25 -> subgrant agreements -> 4-year build; state-level updates quarterly"
+  history: "provisional awards 2025-2026; program $42.45B total"
+  measures: "subgrantee name, technology (fiber / fixed wireless / LEO), locations, BEAD $ per project, match $; state; location-level BSL lists"
+  mechanisms: [authorization, award, pipeline]
+  levels: [federal, state]
+  lead_thesis: "Subgrantee lists name the ISPs (Charter, Comcast, Lumen, Frontier, Brightspeed, co-ops, SpaceX/Starlink, Amazon Kuiper) and the BEAD $ per ISP is public 1-4 years before construction spend hits fiber/electronics vendors (CLFD, CALX, ADTN, HLIT, GLW). Direct materiality to listed ISPs is low (Charter $87M in GA vs $17B cap); the tradeable read is vendor-side demand, which is a sector-> pure-play inference, not a named award"
+  lead_time: "award list -> equipment orders 6-24 months; -> revenue 12-48 months"
+  tickers: [CHTR, CMCSA, LUMN, FYBR, SHEN, CABO, ATNI, CLFD, CALX, ADTN, HLIT, GLW]
+  mapping: "subgrantee -> resolve (ISPs); technology mix -> sector -> pure-plays (fiber share -> CLFD/CALX/GLW; LEO share -> negative for fiber vendors)"
+  materiality_basis: "TX final awards 2026-06: Starlink Services LLC $108.8M (private); GA provisional: Charter $87.3M vs $17.5B cap = 0.5%, Starlink $29.7M; small-cap ISPs (SHEN $0.78B, CABO $0.23B) — per-state awards are $5-50M = 1-20% of cap for the smallest; vendor side: CLFD $0.55B cap vs a multi-$B fiber build = material but unattributable"
+  signal_sketch: "per-state subgrantee $ aggregated per listed ISP / market_cap -> tanh, emitted at final-proposal approval with 365-day decay; vendor overlay = national fiber-$ share change vs prior quarter -> signed for CLFD/CALX/GLW (LEO share gain = negative)"
+  pipeline_fit: "gov_pipeline(level='state', jurisdiction=state, agency='NTIA-BEAD', stage in {provisional, approved, agreement}, est_value, incumbent_ticker=ISP) ; vendor overlay -> security_sentiment(source='bead_fiber_share')"
+  ladder_fit: "data_landed L2: 'BEAD <state> final proposal approved: <ISP> $<X>M (<Y>% of cap)' only for listed ISPs with Y >= 5% (SHEN, CABO, ATNI class); otherwise none"
+  scores: {lead: 3, uniqueness: 4, materiality: 2, cleanliness: 2, build_cost: 3}
+  composite: 23
+  tier: P1
+  validation: "event study CAR(-5,+20) around each state's provisional-award publication (2025-H2..2026, 56 events) for the fiber-vendor basket vs telecom-equipment controls; cross-section: state fiber-share vs LEO-share as the sign; ISP-level test only for the 3-4 small-cap listed ISPs"
+  verified: "yes 2026-09-11 (NTIA press release 2026-08-25 'all 56 final proposals approved' 200; progress dashboard 200; broadbandusa BEAD page 200; NTIA rss.xml 200; aggregator SUBGRANTEE_20260827.parquet HEAD 200, 20.9 kB; TX/GA award figures via trade press, not fetched from state sites)"
+  caveats: "no federal machine-readable subgrantee list — 56 state files in a common schema, published unevenly (TX and NY public; many not); the aggregator is unofficial; 2025 'Benefit of the Bargain' cut fiber share sharply toward LEO (Starlink/Kuiper, both private) — the vendor thesis weakened; ISP subgrant $ are reimbursements over 4 years; awards can be declined or defaulted"
+
+- id: dot_discretionary
+  name: DOT discretionary grant selections — FTA Bus & Low-No (Federal Register notices), RAISE/BUILD, INFRA, Mega, FRA CRISI
+  provider: U.S. DOT (FTA, FHWA/OST, FRA); Federal Register API for the FTA notices
+  endpoint: "FTA selections (machine-readable): https://www.federalregister.gov/api/v1/documents.json?conditions[term]=%22project+selections%22&conditions[agencies][]=transportation-department ; full-text XML e.g. https://www.federalregister.gov/documents/full_text/xml/2026/01/15/2026-00643.xml (166 <ROW> table rows) ; FTA HTML: https://www.transit.dot.gov/funding/grants/fy25-fta-bus-and-low-and-no-emission-grant-awards ; RAISE/BUILD: https://www.transportation.gov/BUILDgrants ; INFRA/Mega: https://www.transportation.gov/grants/infra-grant-program ; CRISI: https://railroads.dot.gov/grants-loans/competitive-discretionary-grant-programs/consolidated-rail-infrastructure-and-safety-2"
+  access: "free"  # FR API anonymous; transportation.gov / transit.dot.gov / railroads.dot.gov return 403 to non-browser clients
+  cadence: "annual rounds: FTA Bus/Low-No FY25 selections 2026-01-15 ($2.03B, 165 projects), FY26 Bus 2026-03-17; RAISE/BUILD, INFRA/Mega, CRISI 1x/yr each"
+  history: "FR notices for FTA selections 2016-present; DOT fact sheets per round 2009-present (PDF)"
+  measures: "state, project sponsor (transit agency / DOT / tribe), project ID, description ('purchase 12 battery-electric buses and chargers'), federal $"
+  mechanisms: [authorization, pipeline]
+  levels: [federal, state, municipal]
+  lead_thesis: "Selections precede the sponsor's rolling-stock / engineering procurement by 6-24 months, and bus descriptions carry the propulsion type. But the vendor is never named: bus OEMs are foreign-listed (NFI/New Flyer TSX, Alexander Dennis) or private (Gillig, Proterra successor), rail OEMs foreign (Alstom, Siemens, Stadler) with WAB the only US large cap; the listed small cap (GP, $6.7M cap) is unattributable"
+  lead_time: "selection -> vendor order 6-24 months"
+  tickers: [WAB, BLBD, GP, VMC, MLM, GVA, STRL]
+  mapping: "sector -> pure-plays by project type (bus propulsion -> bus OEM basket; rail -> WAB; road -> aggregates/contractors) — no vendor in the document"
+  materiality_basis: "FY25 Low-No $1.63B across 103 projects: if 50% is bus purchases (~$800M) and New Flyer/Gillig take ~70%, the residual to GP-class micro-caps is tens of $M = >100% of GP's $6.7M cap but unobservable per project; WAB (rail, $46B) < 0.5%"
+  signal_sketch: "per-round: sum federal $ by project type (battery-electric bus, hydrogen bus, rail, road) -> basket demand overlay; per-ticker = type $ x assumed vendor share / market_cap -> tanh, 270-day decay; only micro-cap OEMs get a non-trivial value"
+  pipeline_fit: "gov_pipeline(level='federal', agency='DOT-<FTA|FHWA|FRA>', notice_id=project id, stage='selection', title, est_value, est_award_date=+12mo, incumbent_ticker=NULL)"
+  ladder_fit: "none (vendor unnamed); at most L2 for single projects >= $100M naming a technology with one listed pure-play"
+  scores: {lead: 3, uniqueness: 3, materiality: 2, cleanliness: 1, build_cost: 3}
+  composite: 20
+  tier: P1
+  validation: "lead-lag: FTA Low-No bus-purchase $ per round vs NFI/BLBD/GP next-4-quarter orders/backlog (public in filings); event study around the FR notice date for the bus-OEM basket — prior: null"
+  verified: "partial 2026-09-11 (Federal Register API: FTA FY25 notice 2026-00643 fetched, 166 table rows parsed e.g. 'University of Arkansas | purchase replacement and expansion buses | $13,175,000'; FR search returned FY26 Bus selections 2026-03-17; transportation.gov BUILD/INFRA/Mega, transit.dot.gov and railroads.dot.gov CRISI pages returned HTTP 403 to curl and WebFetch)"
+  caveats: "DOT sites block non-browser clients (Akamai) — needs a headless browser or the FR mirror (FTA only; RAISE/INFRA/CRISI are PDF fact sheets not in the FR); descriptions rarely name the OEM; sponsors buy through state cooperative contracts, so award -> vendor is a second procurement (chapter 04/05 territory); Low-No hydrogen/EV emphasis reversed in FY25-26 (fewer zero-emission mandates)"
+
+- id: usda_rd_hud
+  name: USDA Rural Development (RUS New ERA / ReConnect / electric loans, RBS B&I guarantees) and HUD formula/competitive grants
+  provider: USDA Rural Utilities Service, Rural Business-Cooperative Service; HUD (PIH, CPD)
+  endpoint: "USAspending: POST /api/v2/search/spending_by_award/ agencies awarding subtier 'Rural Utilities Service' (CFDA 10.758 New ERA, 10.752 ReConnect, 10.850 electric) or toptier 'Department of Housing and Urban Development' (CFDA 14.xxx) ; USDA ReConnect announcements: https://www.usda.gov/reconnect/announcements (403 to curl) ; HUD awards: via USAspending only"
+  access: "free"  # USAspending anonymous; usda.gov 403 to non-browser
+  cadence: "New ERA obligations 2024-12..2025-01 wave; ReConnect rounds annual; RUS electric loans monthly; HUD formula grants annual (Oct-Mar)"
+  history: "USAspending FY2008-present"
+  measures: "recipient (electric co-ops, telcos, housing authorities, tribes, cities), CFDA, grant $, loan face $, description"
+  mechanisms: [award]
+  levels: [federal, municipal]
+  lead_thesis: "Included for completeness: these channels are large ($9.7B New ERA, $4.4B ReConnect, >$30B HUD) but recipients are cooperatives, small private telcos, tribes and housing authorities. Second-order listed exposure (transformer/wire vendors to co-ops; fiber vendors to ReConnect winners; HUD -> multifamily REITs) is a sector inference with no named vendor"
+  lead_time: "0 (award) ; second-order 6-24 months"
+  tickers: []  # no listed direct recipients found in the FY25-26 top rows; second-order: CLFD, CALX (ReConnect fiber), POWL, HUBB (co-op grid capex)
+  mapping: "sector -> pure-plays only; direct recipients unmappable (co-ops, PHAs)"
+  materiality_basis: "FY25-26 top rows: GREAT RIVER ENERGY $794M, BASIN ELECTRIC $482M, EAST KENTUCKY POWER $317M grant + $951M loan (all co-ops); HUD: Navajo Housing Authority $1.92B, NYCHA $724M — zero listed recipients; second-order vendor $ unobservable"
+  signal_sketch: "aggregate New ERA / ReConnect $ per quarter -> demand overlay for grid-equipment and fiber vendors (sector basket), 365-day decay, capped 0.2"
+  pipeline_fit: "gov_contracts(source='usaspending_fabs', agency='USDA-RD'|'HUD') rows kept for the incumbent table; no per-ticker signal"
+  ladder_fit: "none"
+  scores: {lead: 2, uniqueness: 3, materiality: 1, cleanliness: 1, build_cost: 5}
+  composite: 18
+  tier: P2
+  validation: "lead-lag only: quarterly RUS electric + New ERA obligations vs POWL/HUBB co-op-segment revenue (weak prior); no event study (no dated listed recipient)"
+  verified: "yes 2026-09-11 (USAspending RUS grants: 8 New ERA rows $225M-$794M; RUS loans: EAST KENTUCKY $951M, TRI-STATE $743M, GEORGIA TRANSMISSION $717M; HUD grants top rows Navajo HA, NYCHA, Hillsborough County; usda.gov ReConnect page 403)"
+  caveats: "no listed recipients; ReConnect winners are rural LECs/co-ops; New ERA was a one-time IRA wave (2024-25); HUD rows are formula allocations to governments — pure noise for this catalog; kept only so the synthesis agent does not re-ask"
+
+- id: ira_48c_45x_electivepay
+  name: IRA manufacturing credits — DOE/IRS §48C allocations, §45X/§45V/§45Q credits, Treasury elective-pay & transferability
+  provider: DOE (48C program office) + IRS/Treasury; company SEC filings for the only per-company view
+  endpoint: "48C program: https://www.energy.gov/infrastructure/qualifying-advanced-energy-project-credit-48c-program (rounds, no recipient list until certification; IRS notices e.g. https://www.irs.gov/pub/irs-drop/a-25-23.pdf list certified projects) ; elective pay: https://www.irs.gov/credits-deductions/elective-pay-and-transferability (no data) ; per-company: EDGAR full-text search for '45X' / '48C' / 'advanced manufacturing production credit' in 8-K/10-K/10-Q (https://efts.sec.gov/LATEST/search-index?q=...) "
+  access: "free"  # no government per-company dataset exists; EDGAR FTS free
+  cadence: "48C allocation rounds: R1 2024-03-29 $4B (100+ projects), R2 2025-01-10 $6B (140+); certification (names published) 2 years later; 45X claimed on annual returns, disclosed quarterly by issuers; OBBBA (P.L. 119-21, 2025-07-04) phases down / restricts several credits"
+  history: "48C(e) 2024-present; 45X 2023-present"
+  measures: "48C: round totals, energy-community share, certified project names post-certification; 45X: none from government — company-reported credit $ (FSLR ~$1B+/yr), transfer-sale proceeds, elective-pay refunds"
+  mechanisms: [authorization, outlay]
+  levels: [federal]
+  lead_thesis: "Economically the largest channel in this chapter (45X alone > $10B/yr) and material for small solar/battery/critical-mineral manufacturers, but there is NO public per-company government record: 48C allocation letters are private until certification (statutory), 45X/45V/45Q sit on tax returns, and elective-pay/transfer data is not published. The market learns from the 10-Q at the same time as any loader would"
+  lead_time: "0 (company disclosure) ; 48C certification list lags allocation 1-3 years"
+  tickers: [FSLR, ENPH, TSLA, FLNC, ALB, CENX]
+  mapping: "named in document (company filing) -> ticker; 48C certified list -> resolve (post hoc)"
+  materiality_basis: "FSLR 45X ~ $1.0-1.2B/yr (company-reported) vs $27.7B cap = 4%/yr (large, but disclosed by the issuer, not the government); 48C R2 disclosed names: Tesla, Ozinga Cement (private) — allocation $ per project not published"
+  signal_sketch: "text-mined 8-K/10-Q mentions: first-time disclosure of a 48C allocation or a 45X transfer sale -> tanh(credit $ / market_cap), 90-day decay; OBBBA phase-down dates as negative authorization events for exposed names"
+  pipeline_fit: "security_sentiment(source='ira_credit_disclosure', signed_value, detail=credit type + $) ; 48C certified list -> gov_contracts(source='irs_48c') post hoc"
+  ladder_fit: "data_landed L2: '<company> (<ticker>) discloses 48C allocation / 45X credit $<X>M (<Y>% of cap)' when Y >= 5%; otherwise none"
+  scores: {lead: 2, uniqueness: 3, materiality: 2, cleanliness: 1, build_cost: 2}
+  composite: 17
+  tier: P2
+  validation: "event study CAR(-1,+5) around first-disclosure 8-Ks of 48C allocations (2024-2026, ~20 listed issuers by press search) vs clean-energy controls; lead-lag: 45X credit $ (company-reported) vs next-quarter cash-flow surprise — mostly a confirmation study"
+  verified: "no: DOE 48C page fetched 2026-09-11 (rounds confirmed, 'names published after certification'), but no per-company government dataset exists for 48C allocations, 45X, 45V, 45Q or elective pay; EDGAR full-text search (efts.sec.gov) returned 403 'Forbidden' from this box with two user-agents today (the repo's L4 ext_tools uses the same host)"
+  caveats: "statutory non-disclosure until certification; OBBBA (2025-07) changed credit eligibility/phase-outs and FEOC rules — historical behaviour may not carry; issuer disclosure is the only trace, so the signal is coincident by construction; efts.sec.gov intermittently blocks non-browser clients"

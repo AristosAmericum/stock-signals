@@ -1,0 +1,351 @@
+# Chapter 2 — Clothing & Textiles / Fashion
+# Free/public supply-chain data sources that may LEAD apparel/footwear equities.
+# Shared providers (Census, BLS, EIA, NOAA, FRED, port TEU) are owned by Ch.0 and
+# only referenced here with the exact series/endpoint this sector needs.
+# Mechanisms: cost_margin | shortage_pricing | volume_demand | disruption
+# Pipeline fit: signed dated events -> security_sentiment(ticker,date,source,signed_value,detail);
+#               continuous/flow/list series -> NEW fact table (named, columns sketched).
+# composite = 2*lead + 2*uniqueness + cleanliness + build_cost (max 30); tier P0>=22, P1 14-21, P2<14.
+
+sources:
+
+  - id: cbp_uflpa_wro
+    name: CBP Withhold Release Orders, Findings & UFLPA detention statistics
+    provider: U.S. Customs and Border Protection (CBP)
+    endpoint: https://www.cbp.gov/newsroom/stats/trade/withhold-release-orders-findings-dashboard  # + UFLPA enforcement stats dashboard (Tableau, HTS-4/value/country/exam, deeper detail since 2026-01-28); WRO list https://www.cbp.gov/trade/forced-labor/withhold-release-orders-and-findings; new actions in Federal Register
+    access: FREE public; web dashboard + CSV/Excel export; no key
+    cadence: WROs/Findings ad-hoc event-driven (discrete dates); UFLPA dashboard stats refreshed periodically
+    history: WRO list multi-year; UFLPA stats since 2022-06 effective date
+    measures: Issued WROs/Findings (entity, commodity, date); UFLPA shipments examined/detained/denied/released by HTS-4 + country + value
+    mechanisms: [disruption, cost_margin]
+    sectors: [cotton-apparel brands with China/Xinjiang-cotton exposure]
+    lead_thesis: >
+      A new WRO/Finding touching cotton/apparel or a spike in apparel-HTS detentions is a discrete dated
+      supply shock - goods held at the border, exposed brands face inventory loss + re-sourcing cost +
+      headline risk. The enforcement-stat TREND is underwatched vs the headline WRO. Apparel + cotton are
+      named CBP priority enforcement sectors.
+    lead_time: Days-weeks (equity); detention trend leads margin/availability ~1 quarter
+    tickers: [GAP, PVH, RL, GES, ANF, URBN]
+    signal_sketch: >
+      (1) Event: on new cotton/apparel WRO/Finding emit security_sentiment for exposed tickers,
+      signed=-severity (commodity match x entity size), decay ~20 trading days.
+      (2) Trend: monthly apparel-HTS(61/62) detained_value/examined_value ratio ->
+      signed=-tanh((ratio-baseline)/baseline) for the cotton-brand basket.
+    pipeline_fit: >
+      Events -> security_sentiment(source=cbp_uflpa, signed_value, detail=JSON{entity,commodity,hts}).
+      Trend -> NEW fact table customs_enforcement(date, hts4, country, examined_value, detained_value, denied_value, source).
+    scores: {lead: 4, uniqueness: 5, cleanliness: 3, build_cost: 3}
+    composite: 24
+    tier: P0
+    validation: >
+      Event study: CARs around new cotton/apparel WROs/Findings for the exposed basket (expect negative;
+      off-price neutral). Lead-lag: detained-value ratio (lag 1q) vs exposed-brand gross-margin /
+      inventory-writedown surprise.
+    caveats: >
+      Per-brand Xinjiang-cotton exposure is opaque (infer from disclosures) -> attribution risk.
+      Dashboard is Tableau (scrape engineering; CSV export format may shift). Many WROs hit small foreign
+      entities with no listed-brand link -> filter for apparel/cotton + material exposure.
+
+  - id: census_apparel_imports
+    name: US Monthly Apparel Imports (HS Ch.61 knit + Ch.62 woven) by country of origin
+    provider: U.S. Census Bureau International Trade API  # Chapter 0 provider - cite Ch.0 for key/mechanics
+    endpoint: https://api.census.gov/data/timeseries/intltrade/imports/hs  # ?get=I_COMMODITY,GEN_VAL_MO,CTY_CODE,CTY_NAME&I_COMMODITY=61,62&time=YYYY-MM ; free Census API key
+    access: FREE; Census API key (free registration - see Ch.0)
+    cadence: Monthly, ~5 weeks after month-end
+    history: Monthly 2010-present (this endpoint); longer via USA Trade Online
+    measures: Import value/quantity/weight of knit (HS61) and woven (HS62) apparel by source country (Vietnam, Bangladesh, China, India, Indonesia, Cambodia)
+    mechanisms: [volume_demand, disruption]
+    sectors: [all apparel brands, off-price (inverse)]
+    lead_thesis: >
+      Customs import value/volume is a near-real-time read on what brands are bringing in. A sustained
+      import build vs seasonal norm precedes an inventory glut and markdowns (bearish brands, bullish
+      off-price); a sourcing pivot away from a country flags disruption/cost change before the 10-Q.
+      Leads the reported inventory quarter by ~1 quarter and the data is only ~5 weeks stale.
+    lead_time: ~1 quarter; data itself ~5 weeks fresh
+    tickers: [GAP, ANF, URBN, PVH, RL, GES, NKE, DECK, TJX, ROST, BURL]
+    signal_sketch: >
+      g = total_HS61+62_import_value YoY. Inventory-glut: signed_glut=-tanh((g - retail_apparel_sales_YoY)/0.2)
+      (imports outrunning sales = glut = bearish brands; flip sign for off-price). Sourcing-shift: per-country
+      share deltas; sharp drop in a country brand X depends on -> negative disruption event for X. Monthly per-ticker.
+    pipeline_fit: >
+      NEW fact table trade_flows(hs_code, country, date, value, quantity, weight, source); derived signed series
+      -> security_sentiment(source=apparel_imports). Country-disruption -> signed security_sentiment events.
+    scores: {lead: 4, uniqueness: 4, cleanliness: 2, build_cost: 4}
+    composite: 22
+    tier: P0
+    validation: >
+      Lead-lag: HS61+62 import YoY minus retail-sales YoY (lag 1q) vs brand inventory-days surprise and
+      gross-margin surprise. Event study: CARs after >2sigma monthly import surges, brand basket vs off-price
+      basket (expect opposite signs).
+    caveats: >
+      Country/HS-level only, NOT importer-level (no company attribution without paid bill-of-lading - upgrade
+      ceiling). Strong seasonality (must deseasonalize). Tariff front-loading (pre-tariff pull-forward) can
+      create false glut signals.
+    upgrade_ceiling: Panjiva / ImportGenius bill-of-lading = importer-level (per-brand) shipment data (paid)
+
+  - id: gdelt_factory_disruption
+    name: GDELT 2.0 DOC API - garment/apparel offshore disruption events
+    provider: The GDELT Project
+    endpoint: https://api.gdeltproject.org/api/v2/doc/doc  # ?query=(garment OR textile OR apparel) (strike OR fire OR shutdown OR flood OR curfew) sourcecountry:BD/VN/IN/KH/CN &mode=ArtList&format=json ; timelinevol/timelinetone for volume/tone
+    access: FREE, NO API key; JSON; up to 250 articles/query
+    cadence: Updated every 15 minutes (near real-time)
+    history: DOC API ~3-month rolling; full GDELT event/GKG back to 2015+ via bulk files
+    measures: Article counts + tone for disruption-themed apparel news in sourcing countries; geocodable via GEO API
+    mechanisms: [disruption]
+    sectors: [brands with concentrated sourcing in the affected country]
+    lead_thesis: >
+      Bangladesh wage strikes (2023-24 shut 300-600+ factories), Dhaka factory fires (Oct 2025), Vietnam
+      typhoon/port events, curfews/internet shutdowns halt production and cancel orders weeks before the
+      supply gap or cost hit reaches the income statement. News breaks hours-days before any official trade
+      data; the equity often hasn't repriced the sourcing risk.
+    lead_time: Days-weeks ahead of equity; 1+ quarter ahead of trade-data confirmation
+    tickers: [GAP, PVH, GES, NKE, DECK, COLM, ONON]
+    signal_sketch: >
+      Daily query a disruption phrasebook per country; z = today matching-article volume vs trailing-60d
+      mean/sigma. On z>2 emit security_sentiment events for that country's exposed-brand basket,
+      signed=-clip(z/4,0,1), linear decay ~15 trading days, weighted by each brand's published sourcing share.
+    pipeline_fit: >
+      Signed dated events -> security_sentiment(source=gdelt_factory, signed_value, detail=JSON{country,z,top_urls}).
+    scores: {lead: 4, uniqueness: 4, cleanliness: 2, build_cost: 4}
+    composite: 22
+    tier: P1  # borderline P0 (composite 22); tiered P1 for attribution noise; build alongside P0 set
+    validation: >
+      Event study: CARs for the exposed basket around top-decile disruption-volume spikes per country.
+      False-positive audit: hand-label spikes for genuine production impact. IC of decayed signal vs forward
+      5/10-day returns.
+    caveats: >
+      News volume noisy (elections/general unrest spike without production impact); brand attribution depends
+      on self-reported sourcing mix. Needs a curated query/phrasebook + tuning. GDELT geocoding approximate;
+      dedup syndicated coverage.
+
+  - id: usda_mmn_ice_cotton
+    name: Daily ICE Cotton No. 2 Futures Settlement Prices (via USDA My Market News)
+    provider: USDA AMS My Market News (MARS API), republishing ICE settlement
+    endpoint: https://marsapi.ams.usda.gov/services/v1.2/reports/3432  # report 3432 = Daily ICE Cotton Futures Settlement Prices; browse https://mymarketnews.ams.usda.gov/viewReport/3432
+    access: FREE; MARS API key via free e-Auth registration (My Profile -> API Key) at https://mymarketnews.ams.usda.gov/ ; JSON; limited no-key access exists
+    cadence: Daily (trading days), end-of-day settlement (raw ICE intraday feed is 10-min delayed/paid; USDA republishes settlement free)
+    history: Multi-year via MMN archive; ICE cotton futures back to 2000s elsewhere; FRED raw-cotton PPI WPU01540101 extends history (cite Ch.0 FRED)
+    measures: Cotton No.2 futures settlement (cents/lb) per contract month, nearby + deferred
+    mechanisms: [cost_margin, shortage_pricing]
+    sectors: [cotton-intensive apparel, off-price (inverse)]
+    lead_thesis: >
+      Cotton is the single largest natural-fiber COGS input for basics/denim. A sustained futures move precedes
+      the cost showing up in brand gross margin by 1-2 quarters (order-to-shelf lag). Rising cotton = bearish
+      full-price cotton brands; falling cotton = margin tailwind.
+    lead_time: 1-2 quarters (3-6 months)
+    tickers: [GAP, GES, ANF, RL, PVH, URBN, LULU, TJX, ROST, BURL]
+    signal_sketch: >
+      chg = front-month settlement % change over trailing 63 trading days (~1 quarter). signed=-tanh(chg/0.15)
+      for cotton-intensive brands (rising cost -> negative); flip sign (+tanh) for off-price. Scale per ticker by
+      exposure weight (GAP/GES 1.0, LULU 0.5, ONON/CROX 0.1). One row/ticker/day.
+    pipeline_fit: >
+      NEW fact table commodity_prices(commodity, date, source, price, unit, contract_month) for the raw series;
+      signed per-ticker -> security_sentiment(source=cotton_futures, signed_value, detail=JSON{chg,price}).
+    scores: {lead: 4, uniqueness: 3, cleanliness: 3, build_cost: 4}
+    composite: 21
+    tier: P1  # composite 21; flagged in the .md as the must-build anchor cost series
+    validation: >
+      Lead-lag: cotton-futures YoY (lag 1-2q) vs GAP/GES/ANF gross-margin surprise (expect negative).
+      Event study: CARs around >2sigma weekly cotton moves for the cotton-intensive basket.
+    caveats: >
+      Cotton is one of several COGS inputs (freight/labor/synthetics) -> noisy attribution; brands hedge cotton
+      3-12 months out, blunting/delaying transmission. No brand is 100% cotton (medium purity). Raw ICE intraday
+      feed is paid; USDA-republished settlement is free and sufficient for a daily signal.
+
+  - id: usda_cotton_wool_outlook
+    name: USDA ERS Cotton and Wool Outlook (+ tables) and WASDE cotton S&D balance
+    provider: USDA Economic Research Service (ERS) + World Agricultural Outlook Board (WASDE) via ESMIS
+    endpoint: https://esmis.nal.usda.gov/publication/cotton-and-wool-outlook  # PDF + XLS "Cotton and Wool Outlook Tables" (machine-readable); ERS pubid series e.g. https://www.ers.usda.gov/publications/pub-details?pubid=113947 ; cross-check WASDE cotton S&D
+    access: FREE public, no key; PDF + Excel; ESMIS release-files feed per node
+    cadence: Monthly (around WASDE, mid-month)
+    history: Tables decades (Cotton & Wool Yearbook); outlook monthly
+    measures: US + world cotton production, supply, mill use, exports, ending stocks, stocks-to-use, price forecast; US textile/apparel product trade tables; wool
+    mechanisms: [shortage_pricing, cost_margin]
+    sectors: [cotton-intensive apparel, off-price (inverse)]
+    lead_thesis: >
+      Stocks-to-use and ending-stock revisions are the fundamental driver of where cotton futures (and brand
+      COGS) go next. Tightening S&D flags future cost inflation BEFORE futures fully price it; a building glut
+      flags relief. The slower fundamental cousin of the futures signal - it leads the futures move.
+    lead_time: 1-3 quarters (fundamental, slow)
+    tickers: [GAP, GES, ANF, RL, PVH, TJX, ROST, BURL]
+    signal_sketch: >
+      Track MoM revision in US/world stocks-to-use. Tightening (falling stocks-to-use) -> future cost pressure ->
+      signed=-tanh(delta_stocks_to_use/scale) for cotton brands; combine ending-stock revision direction. Monthly per-ticker.
+    pipeline_fit: >
+      NEW fact table commodity_balance(commodity, date, metric{production|stocks|use|exports|stocks_to_use|price_fcst}, value, source);
+      derived signed -> security_sentiment(source=cotton_sd).
+    scores: {lead: 4, uniqueness: 4, cleanliness: 3, build_cost: 2}
+    composite: 21
+    tier: P1
+    validation: >
+      Lead-lag: monthly stocks-to-use change vs ICE cotton futures (1-2 month lag, expect negative) and vs brand
+      gross-margin surprise (2-3q lag). Confirms fundamental -> futures -> margin chain.
+    caveats: >
+      Primary format PDF; XLS tables parseable but layout shifts release-to-release (brittle). Heavily collinear
+      with the cotton-futures signal - use as confirmation, not independent weight. World S&D may not map cleanly
+      to US-sold-brand costs.
+
+  - id: cftc_cot_cotton
+    name: CFTC Disaggregated Commitments of Traders - Cotton No.2 positioning
+    provider: U.S. Commodity Futures Trading Commission (Socrata public data)
+    endpoint: https://publicreporting.cftc.gov/resource/72hh-3qpy.json  # Disaggregated Futures-Only; filter ?commodity_name=COTTON / market code; Socrata SoQL
+    access: FREE (Socrata; optional free app token for higher limits); JSON/CSV
+    cadence: Weekly (Friday 3:30pm ET, as of prior Tuesday)
+    history: Disaggregated back to 2006-06; legacy further
+    measures: Open interest by trader category (managed money, swap dealers, other reportables) long/short/spreading for cotton futures
+    mechanisms: [shortage_pricing, cost_margin]
+    sectors: [cotton-intensive apparel (cotton-price lead overlay)]
+    lead_thesis: >
+      Managed-money net positioning in cotton futures often leads spot/futures turns (crowded longs precede
+      reversals; large net-short flips precede rallies). A second-derivative on the cotton-cost signal - can
+      flag a coming cost move before the price confirms.
+    lead_time: Weeks (positioning -> price), then standard cost->margin lag
+    tickers: [GAP, GES, ANF, RL, PVH]  # as a modifier on the cotton-cost signal
+    signal_sketch: >
+      mm_net=(mm_long-mm_short)/open_interest; z-score over trailing 1yr. Extreme positive z (crowded long) ->
+      mean-reversion-bearish cotton price -> later mild brand tailwind. Treat as a MODIFIER on the cotton-futures
+      signal, not a direct ticker emitter. Weekly.
+    pipeline_fit: >
+      NEW fact table futures_positioning(commodity, date, category, long, short, spreading, oi, source);
+      modulates the cotton-futures security_sentiment weight (not a direct emitter).
+    scores: {lead: 3, uniqueness: 4, cleanliness: 2, build_cost: 4}
+    composite: 20
+    tier: P1
+    validation: >
+      Lead-lag: managed-money net z (lag 1-4 weeks) vs ICE cotton futures returns. Only map to tickers if the
+      positioning -> price link is significant in-sample.
+    caveats: >
+      Two derivatives removed from the equity (positioning -> cotton price -> margin) -> weak noisy stock link;
+      best as a confirmation modifier. COT timing lag (Tue data, Fri release).
+
+  - id: bls_apparel_ppi_import
+    name: BLS Producer Price Index (apparel mfg) + Import Price Index (apparel)
+    provider: U.S. Bureau of Labor Statistics  # Chapter 0 provider - cite Ch.0 for API/key mechanics
+    endpoint: https://api.bls.gov/publicAPI/v2/timeseries/data/  # series: PPI apparel mfg (PCU315*/WPU0381*), Import Price Index apparel (MUM end-use), CPI apparel CUUR0000SAA (demand proxy); free BLS key
+    access: FREE; BLS API key (free registration - see Ch.0)
+    cadence: Monthly (~mid-month for prior month)
+    history: PPI/IPI series back decades
+    measures: Domestic apparel producer prices; import price index for imported apparel (landed price brands pay); CPI apparel (retail pricing power / demand)
+    mechanisms: [cost_margin, volume_demand]
+    sectors: [all apparel brands]
+    lead_thesis: >
+      The apparel import price index is the most direct free landed-COGS proxy; rising import prices precede
+      gross-margin compression. The PPI/CPI apparel spread (cost vs retail) is a pricing-power gauge - narrowing
+      spread = margin squeeze ahead.
+    lead_time: 1-2 quarters
+    tickers: [GAP, GES, ANF, RL, PVH, URBN, LULU, NKE, DECK, COLM, SKX]
+    signal_sketch: >
+      cost_yoy = apparel import-price-index YoY; price_yoy = CPI apparel YoY; margin_proxy = price_yoy - cost_yoy;
+      signed=tanh(margin_proxy/0.05) for the basket (positive when retail outpaces cost = tailwind). Monthly per-ticker.
+    pipeline_fit: >
+      NEW fact table price_indices(series_id, date, value, source); derived signed -> security_sentiment(source=bls_apparel).
+    scores: {lead: 3, uniqueness: 3, cleanliness: 2, build_cost: 4}
+    composite: 18
+    tier: P1
+    validation: >
+      Lead-lag: apparel import-price YoY (lag 1-2q) vs basket gross-margin surprise. IC of margin_proxy signal vs
+      forward 1-quarter returns of the apparel basket.
+    caveats: >
+      Index is sector-wide (not pure-play) -> low cleanliness; broad-market, low uniqueness (widely watched).
+      Best as a confirming overlay on cotton/import-flow signals, not standalone alpha.
+
+  - id: usda_nass_cotton_condition
+    name: USDA NASS Quick Stats - US cotton crop condition & progress
+    provider: USDA National Agricultural Statistics Service (Quick Stats API)
+    endpoint: https://quickstats.nass.usda.gov/api/api_GET/  # ?key=APIKEY&commodity_desc=COTTON&statisticcat_desc=CONDITION (also PROGRESS)&format=JSON ; cotton-belt states TX/GA/MS
+    access: FREE; Quick Stats API key (free email request at https://quickstats.nass.usda.gov/api); JSON/CSV
+    cadence: Weekly (Apr-Nov growing season; Crop Progress Mondays)
+    history: Decades
+    measures: % cotton very-poor/poor/fair/good/excellent; planting/harvest progress, by state (cotton belt TX/GA/MS)
+    mechanisms: [shortage_pricing, disruption]
+    sectors: [cotton-intensive apparel (via cotton-price chain)]
+    lead_thesis: >
+      Deteriorating US cotton condition (drought stress) precedes a smaller crop, lower stocks-to-use, and higher
+      cotton futures - a leading-of-the-leading indicator. Pair with NOAA/USDM cotton-belt drought (cite Ch.0).
+      Equity impact is very indirect (3+ links removed).
+    lead_time: Months to cotton-price effect; 2-3+ quarters to equity
+    tickers: [GAP, GES, ANF, RL, PVH]  # very weak/indirect; mainly a cotton-price forecaster
+    signal_sketch: >
+      good_ex_pct weekly; delta = good_ex_pct - 5yr seasonal avg. Sharply negative delta (crop stress) -> future
+      cotton-cost pressure -> feed as a FORECAST MODIFIER into the cotton-cost signal, not a direct ticker emitter.
+    pipeline_fit: >
+      NEW fact table crop_condition(commodity, state, date, good_excellent_pct, source); modulates the cotton-cost signal.
+    scores: {lead: 4, uniqueness: 3, cleanliness: 1, build_cost: 3}
+    composite: 18
+    tier: P1
+    validation: >
+      Lead-lag: good/excellent delta vs ICE cotton futures (1-3 month lag, expect negative) then standard
+      cost->margin chain. Equity IC expected near-zero standalone - value is as a cotton-price forecaster.
+    caveats: >
+      Cleanliness=1 (no direct pure-play link; crop->price->cost->margin = 3 links). Overlaps NOAA/USDM drought
+      (Ch.0) and the S&D outlook - use ONE cotton-supply precursor. US is only part of world cotton supply.
+
+  - id: usda_mmn_hides
+    name: USDA AMS Major Packer Hide Report + Hide/Offal Value (leather input cost)
+    provider: USDA AMS Livestock, Poultry & Grain Market News (MARS API)
+    endpoint: https://marsapi.ams.usda.gov/services/v1.2/reports/  # NW_LS448 (Major Packer Hide), NW_LS441/ams_2829 (Hide & Offal Value); PDF mirrors https://www.ams.usda.gov/mnreports/nw_ls448.txt , https://www.ams.usda.gov/mnreports/ams_2829.pdf ; FRED WPU041 hides/skins PPI index (cite Ch.0 FRED); confirm MARS slugs in report directory
+    access: FREE (MARS API free key; FRED for the smoothed index)
+    cadence: Daily/weekly (hide reports); FRED WPU041 monthly
+    history: Hide reports years; FRED WPU041 decades
+    measures: US packer cured/fleshed hide prices ($/hide) by type/weight; by-product drop value
+    mechanisms: [cost_margin]
+    sectors: [leather footwear & accessories - DECK, SKX, TPR, CPRI]
+    lead_thesis: >
+      Hide/leather prices precede leather-goods COGS; a sustained move flags footwear/handbag gross-margin
+      direction 1-2 quarters out. Niche but clean for the leather-exposed sub-basket (incl. UGG sheepskin for DECK).
+    lead_time: 1-2 quarters
+    tickers: [DECK, SKX, TPR, CPRI]
+    signal_sketch: >
+      YoY % change of FRED WPU041 hides index (or smoothed packer-hide price); signed=-tanh(yoy/0.2) for the
+      leather sub-basket, scaled by each name's leather-content weight. Monthly/weekly.
+    pipeline_fit: >
+      Append to commodity_prices(commodity=cattle_hides); signed -> security_sentiment(source=leather_cost).
+    scores: {lead: 3, uniqueness: 3, cleanliness: 2, build_cost: 3}
+    composite: 17
+    tier: P1
+    validation: >
+      Lead-lag: hides YoY (lag 1-2q) vs DECK/SKX gross-margin surprise. Footwear has many inputs (rubber,
+      synthetics, freight) -> expect a weak coefficient.
+    caveats: >
+      Leather is a minor/shrinking input (synthetics substitution); leather brands often buy finished leather
+      abroad (US packer-hide = imperfect proxy). Niche basket (4 names, mixed exposure). Prefer FRED WPU041 index
+      over parsing daily packer txt files.
+
+  - id: usda_mmn_spot_cotton
+    name: USDA AMS Daily Spot Cotton Quotations (DSQ) - US cash cotton basis
+    provider: USDA AMS Cotton & Tobacco Program / My Market News (MARS API)
+    endpoint: https://marsapi.ams.usda.gov/services/v1.2/reports/  # Daily Spot Cotton Quotations; PDF mirror https://www.ams.usda.gov/mnreports/cnddsq.pdf ; new DSQ format effective 2025-08-01; confirm current report slug in MMN directory
+    access: FREE (MARS API; free key - same as usda_mmn_ice_cotton)
+    cadence: Daily (business days)
+    history: Long-running cash-quote series (decades in archive)
+    measures: Spot quotations (cents/lb) for upland cotton qualities by region; FOB
+    mechanisms: [cost_margin, shortage_pricing]
+    sectors: [cotton-intensive apparel]
+    lead_thesis: >
+      Cash-spot quotes and the cash-vs-futures basis reflect physical cotton tightness, complementing the futures
+      signal. Mainly a basis/confirmation overlay; little independent equity lead beyond futures.
+    lead_time: 1-2 quarters (same chain as futures), low marginal lead
+    tickers: [GAP, GES, ANF, RL, PVH]  # confirmation overlay
+    signal_sketch: >
+      basis = spot_cash - front_future; widening positive basis = physical tightness -> reinforce the bearish-brand
+      cotton signal. Use as a MULTIPLIER on usda_mmn_ice_cotton, not a direct emitter.
+    pipeline_fit: >
+      Append to commodity_prices(commodity=cotton_spot); modulates the cotton-futures signal weight.
+    scores: {lead: 3, uniqueness: 2, cleanliness: 2, build_cost: 4}
+    composite: 16
+    tier: P1
+    validation: >
+      Check cash-futures basis vs subsequent futures moves; only adds value if basis leads futures, else drop as redundant.
+    caveats: >
+      Near-redundant with ICE futures (collinear); format changed 2025-08 (parsing churn). Low uniqueness, low
+      independent lead -> keep weight small.
+
+# ---------------------------------------------------------------------------
+# Cross-chapter references (owned by Chapter 0 - do not re-implement here):
+#   EIA       -> oil/PET feedstock for polyester/nylon/CROX resin (cost_margin; ONON, CROX)
+#   Census    -> apparel imports HS61/HS62 (used above in census_apparel_imports)
+#   BLS       -> apparel PPI/IPI/CPI (used above in bls_apparel_ppi_import)
+#   NOAA/USDM -> cotton-belt drought (TX/GA/MS) - cotton crop precursor, overlaps usda_nass_cotton_condition
+#   Port TEU / SCFI/Drewry freight -> apparel import freight COGS + flow precursor (all import-heavy brands)
+#   FRED      -> mirrors: WPU01540101 raw cotton PPI, WPU041 hides PPI, apparel PPI/CPI
+# ---------------------------------------------------------------------------

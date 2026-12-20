@@ -1,0 +1,111 @@
+# Build manifest: openfda_enforcement loader
+# Read-only data-gathering loader for the reference-dataset subsystem.
+# Stages bearish recall/enforcement events into the EXISTING security_sentiment
+# table. LOCAL-ONLY; loader WRITES staging parquet only (merge.py is sole DB writer).
+
+id: openfda_enforcement
+name: openFDA Recall / Enforcement Reports
+provider: openFDA (FDA)
+module: src/dataset/openfda_enforcement.py
+loaders_name: openfda_enforcement
+
+# --- target ---
+target_table: security_sentiment      # EXISTING table — do NOT create
+new_table: false
+columns: [ticker, date, source, signed_value, detail]
+staging_write: 'write_staging(paths(cfg)["staging"], "openfda_enforcement", "security_sentiment", df)'
+
+# --- source ---
+endpoint: "https://api.fda.gov/{domain}/enforcement.json?search=report_date:[YYYYMMDD+TO+YYYYMMDD]&limit=1000"
+domains_supported: [drug, device, food]   # cosmetics recalls fall under food/enforcement (verified)
+access: FREE, no key required (optional api_key raises rate limit); read-only JSON GETs
+cadence: FDA Enforcement Report published weekly (Wednesdays); endpoint refreshed accordingly
+history: 2004 -> present
+mechanism: disruption (recall/enforcement -> bearish the recalling firm)
+
+# --- transform / mapping ---
+signed_value: -1                      # every recall is bearish the recalling firm
+date_field: report_date               # parsed YYYYMMDD -> YYYY-MM-DD
+source_value: "openfda_<domain>"      # openfda_drug | openfda_device | openfda_food
+detail_value: "reason_for_recall | classification"
+firm_to_ticker: >
+  recalling_firm free text -> ticker via case-insensitive substring match against
+  supply_chain.openfda_enforcement.firm_ticker_map (merged over a built-in starter
+  dict of sector pure-plays). Unmapped firms are dropped (only stage when the
+  security is known). Coordinator refines the map.
+
+# --- config block (declare under config.yaml `supply_chain`) ---
+config_block:
+  supply_chain:
+    openfda_enforcement:
+      domains: [drug, device, food]
+      lookback_days: 365              # report_date search window
+      page_limit: 1000               # openFDA &limit per domain call
+      # optional: api_key: ""        # lifts openFDA rate limit; not required
+      firm_ticker_map:               # recalling_firm/brand substring -> ticker (STARTER; coordinator refines)
+        # drug (pharma pure-plays)
+        PFIZER: PFE
+        MERCK: MRK
+        TEVA: TEVA
+        VIATRIS: VTRS
+        MYLAN: VTRS
+        ELI LILLY: LLY
+        BRISTOL: BMY
+        ABBVIE: ABBV
+        AMGEN: AMGN
+        GILEAD: GILD
+        NOVARTIS: NVS
+        SANDOZ: NVS
+        JOHNSON & JOHNSON: JNJ
+        JANSSEN: JNJ
+        # device
+        BAXTER: BAX
+        BECTON: BDX
+        STERIS: STE
+        MEDTRONIC: MDT
+        BOSTON SCIENTIFIC: BSX
+        STRYKER: SYK
+        ABBOTT: ABT
+        ZIMMER: ZBH
+        INTUITIVE SURGICAL: ISRG
+        EDWARDS LIFESCIENCES: EW
+        # food / cosmetic
+        PROCTER & GAMBLE: PG
+        ESTEE LAUDER: EL
+        KIMBERLY-CLARK: KMB
+        GENERAL MILLS: GIS
+        TYSON: TSN
+        KELLANOVA: K
+        KELLOGG: K
+        CONAGRA: CAG
+        MONDELEZ: MDLZ
+        KRAFT HEINZ: KHC
+        HORMEL: HRL
+        COLGATE: CL
+        CLOROX: CLX
+        UNILEVER: UL
+        NESTLE: NSRGY
+
+# --- rate limit (declare under config.yaml `dataset.rate_limits`) ---
+rate_limit:
+  key: openfda_enforcement           # throttle_from_cfg(cfg, "openfda_enforcement")
+  sleep_seconds: 0.3
+  max_calls_per_run: 60
+
+# --- shared-file edits the coordinator must apply (loader does NOT touch these) ---
+needs:
+  - file: config.yaml
+    add: "supply_chain.openfda_enforcement block (above) + dataset.rate_limits.openfda_enforcement {sleep_seconds: 0.3, max_calls_per_run: 60}"
+  - file: src/dataset/build.py
+    add: "register openfda_enforcement in the loader registry (LOADERS map) so `--source openfda_enforcement` resolves"
+  - file: tests/test_dataset.py
+    add: "optional — import is self-contained in tests/test_supply_openfda_enforcement.py"
+
+# --- caveats ---
+caveats: >
+  recalling_firm is often a distributor/repackager, not the marketing-authorization
+  holder; the .openfda block (manufacturer_name) would be a truer link — starter map
+  uses recalling_firm only. Most recalls are Class II/III with negligible price
+  impact; severity weighting (Class I vs III) is left to the scorer, not this loader.
+  signed_value is a uniform -1 here (event presence); magnitude/decay is a downstream
+  scoring concern. Cosmetics share the food endpoint (no dedicated cosmetic domain).

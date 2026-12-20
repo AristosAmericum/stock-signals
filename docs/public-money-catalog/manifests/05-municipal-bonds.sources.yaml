@@ -1,0 +1,384 @@
+# Chapter 05 — Municipal capital + bonds: local-government money that reaches listed vendors.
+# composite = 2*lead + 2*uniqueness + 2*materiality + cleanliness + build_cost (max 40)
+# tier: P0 >=30, P1 20-29, P2 <20. Unverified sources are capped at P1.
+# verified = "yes 2026-09-11" only where this agent fetched the endpoint and saw real rows that day.
+# Market caps are KB securities.market_cap (updated_at 2026-06-19) via 00 `kb_securities_market_cap`.
+# Cross-cutting infra cited by id from manifests/00-cross-cutting.sources.yaml:
+#   socrata_soda, msrb_emma, fhwa_notices, usaspending_api, sec_company_tickers_resolver,
+#   edgar_ex21_subsidiaries, kb_securities_market_cap, fiscal_calendars.
+# Sorted P0 -> P1 -> P2.
+
+- id: legistar_board_awards
+  name: "Granicus Legistar Web API — city-council / transit-board agenda matters (contract awards with named vendor + dollar amount)"
+  provider: "Granicus (Legistar InSite) hosting for hundreds of councils, counties and transit boards; each is a \"client\" slug"
+  endpoint: "https://webapi.legistar.com/v1/{client}/matters?$filter=substringof('AWARD',MatterTitle) and MatterIntroDate ge datetime'2025-01-01'&$select=MatterFile,MatterTitle,MatterAgendaDate,MatterStatusName&$top=1000 ; per-matter text/attachments: /v1/{client}/matters/{MatterId}/texts/{version}, /matters/{MatterId}/attachments ; meetings: /v1/{client}/events ; verified clients: metro (LA Metro), seattle, sfgov, pittsburgh, oakland, sanjose, alexandria, kingcounty, mtc ; token-gated (403): nyc, phila ; not configured (500): chicago, cookcounty, houston, sfmta, septa, mbta, wmata, cta"
+  access: "free"  # no key for most clients; OData $filter/$select/$top/$orderby; NYC and Philadelphia need a Granicus-issued token
+  cadence: "continuous; agendas post ~5-10 days before the meeting; MatterLastModifiedUtc supports incremental pulls"
+  history: "per client, typically 2010+ (LA Metro back to 2015 files)"
+  measures: "MatterFile, MatterTitle (verb + vendor + contract number + dollar amount + term), MatterIntroDate, MatterAgendaDate, MatterPassedDate, MatterStatusName (Agenda Ready / Passed / Withdrawn), body (committee), attachments (staff report, board report with bidder list)"
+  mechanisms: [award, pipeline, recompete_risk]
+  levels: [municipal]
+  lead_thesis: "the board item is the earliest public, dated, vendor-named record of a municipal award: it is posted before the vote, weeks-months before NTP and 6-24 months before the cash; the title literally carries 'AWARD Contract No. X to <Vendor> ... in the amount of $Y' (verified LA Metro 2025-0986: Atlas Technical Consultants $26,963,113; 2025-0787 (later WITHDRAWN): 220 battery-electric buses to El Dorado National (California) $337,698,727.58). Recompete items ('AUTHORIZE ... solicitation to replace Contract ...') name the incumbent at risk"
+  lead_time: "agenda posting -> vote: 5-10 d; vote -> NTP: 2-12 weeks; -> revenue: 6-24 months"
+  tickers: [TPC, GVA, STRL, PRIM, ROAD, KNF, ACM, J, TTEK, STN, WLDN, BWMN, MSI, TYL, AXON, XYL, BMI, ITRI, MWA, WAB, CMI, ORN, CWCO]
+  mapping: "named in document -> vendor_name -> resolve (00 sec_company_tickers_resolver) with EX-21 alias step (00 edgar_ex21_subsidiaries) for subsidiaries (e.g. 'Texas Sterling Construction' -> STRL, 'Knife River Corporation - South' -> KNF); unmatched vendors are private (most)"
+  materiality_basis: "award $ / market cap: Honolulu HART -> Tutor Perini $1.66B (2024) vs TPC $4.10B = 40%; PANYNJ board vote 2025-06 -> TPC $1.871B = 46%; LA Metro -> Atlas $27.0M (private); typical council items $1-30M vs $5B+ caps = <1% -> materiality 3 (bimodal: usually nothing, occasionally the whole company)"
+  signal_sketch: "poll each client daily for matters modified since cursor; regex title for (verb in AWARD|AUTHORIZE|APPROVE|EXECUTE) + vendor + '$' amount; resolve vendor -> ticker; event value = +1 * min(1, amount/market_cap / 0.05) dated MatterAgendaDate (posting), confirmed at MatterPassedDate, zeroed if MatterStatusName=Withdrawn; recompete items -> -0.5 for the named incumbent; ignore rows where amount/market_cap < 0.5%"
+  pipeline_fit: "gov_pipeline(level='municipal', jurisdiction=client, agency=MatterBodyName, notice_id=MatterFile, stage='board_award'|'board_solicitation', title=MatterTitle, naics=null, est_value=parsed $, est_award_date=MatterAgendaDate, incumbent_ticker, published_at=MatterIntroDate, url=https://{client}.legistar.com/LegislationDetail.aspx?ID={MatterId}&GUID={MatterGuid})"
+  ladder_fit: "data_landed L2: 'legistar: N new award matters ({client})' per poll; per-row L3 'Board award: {vendor} {$} by {client}' when amount/market_cap >= 5% or the vendor is a sub-$2B cap; L4 when the attachment names a bidder list (recompete two-sided)"
+  scores: {lead: 4, uniqueness: 5, materiality: 3, cleanliness: 4, build_cost: 4}
+  composite: 32
+  tier: P0
+  validation: "event study CAR(-5,+20 trading d) around MatterAgendaDate (agenda POSTING, not vote) for resolved listed vendors with amount/market_cap >= 2%, vs matched controls (same GICS industry, cap within 0.5-2x, no municipal item that month) using security_prices; lead-lag: quarterly sum of board-approved $ per vendor vs next-4Q revenue surprise (EDGAR companyfacts) by materiality bucket; recompete: incumbent CAR from solicitation posting -90d to award +30d split by re-win; bar = momentum 12-1 per the July catalog"
+  verified: "yes 2026-09-11"
+  caveats: "one client at a time (no cross-client search); client slugs are undocumented (guess from {slug}.legistar.com); NYC/Philadelphia require a token; big agencies are NOT on Legistar (NY MTA, PANYNJ, CTA, SEPTA, MBTA, WMATA, Chicago City Council use other systems) -> coverage is ~a third of the top-30; amounts are in free text (parse failures on 'not-to-exceed', options, multi-year); WITHDRAWN/deferred items must be tracked; most named vendors are private"
+
+- id: tx_bond_elections
+  name: "Texas local-government bond election results (Bond Review Board via Texas Open Data Portal) — dated authorization events with amount, purpose, votes"
+  provider: "Texas Bond Review Board (data published on data.texas.gov; Comptroller HB 103 transparency database launched 2025-12 per press)"
+  endpoint: "https://data.texas.gov/resource/kbmc-qmvg.json?$where=electiondate >= '2025-01-01'&$order=electiondate DESC&$limit=5000 ; aggregate: ...?$select=purpose,result,count(*),sum(amount)&$group=purpose,result ; portal page https://data.texas.gov/dataset/Local-Debt-Bond-Election-Results/kbmc-qmvg (BRB pages under brb.texas.gov moved; /local-government/bond-elections/ is 404)"
+  access: "free"  # SODA, unkeyed OK (00 socrata_soda); app token lifts throttling
+  cadence: "after each uniform election date (May, November) plus special elections; rows land within weeks"
+  history: "10,519 rows on 2026-09-11; back to ~2005 (issuer-reported)"
+  measures: "governmentname, governmenttype (ISD, City, County, WD=water district/MUD, ...), county, electiondate, amount, purpose (Building | Other | Refund | Programs | Renovations), purposedescription (free text, e.g. 'Water, Sewer & Drainage'), propnumber, votesfor, votesagainst, result (Carried | Defeated | Pending | Cancelled)"
+  mechanisms: [authorization]
+  levels: [municipal]
+  lead_thesis: "a carried bond proposition is voter-authorized capital that will be issued and spent over 2-5 years: school 'Building' bonds -> construction + HVAC/controls; MUD 'Water, Sewer & Drainage' bonds -> pipe, valves, meters, pumps; city street bonds -> aggregates/paving. Since 2025-01-01 the file shows Building/Carried 122 propositions $18.44B, Building/Defeated 80 $5.45B, Other/Carried 597 $105.2B (mostly MUD water/sewer), Refund/Carried 243 $70.6B"
+  lead_time: "election -> first issuance 3-12 months -> contracts 6-24 months -> vendor revenue 12-36 months"
+  tickers: [JCI, TT, CARR, LII, AAON, FIX, LMB, IESC, APG, MWA, BMI, WMS, CNM, NWPX, ZWS, WTS, FELE, GRC, VMC, MLM, KNF, ROAD, STRL]
+  mapping: "sector -> pure-plays by purpose/purposedescription (school building -> HVAC/electrical/mechanical; water district -> pipe/valve/meter; street -> aggregates); Texas footprint weights from 10-K segment geography (ROAD via Lone Star Paving, STRL, KNF South, VMC/MLM Texas plants); no vendor is named"
+  materiality_basis: "$18.4B of carried school building bonds statewide since 2025 vs JCI $88.4B / TT $106.8B / AAON $11.2B caps: even 100% share would be single-digit % over 3 years -> sector overlay only; a single MUD $241.8M water/sewer authorization (Montgomery County MUD 38, 2026-05-02, 2 votes for / 0 against) vs NWPX $1.34B is ~2% at an implausible 100% share -> materiality 1"
+  signal_sketch: "monthly sum of carried amount by purpose class (school building / water-sewer / streets) -> YoY % vs trailing-3y same-election-cycle baseline -> z-score -> +1 * z * footprint weight per ticker, 12-month linear decay (issuance lag); defeated/cancelled = 0, not negative"
+  pipeline_fit: "gov_budget_lines(level='municipal', jurisdiction='TX:'+governmentname, fiscal_year=year(electiondate), agency=governmenttype, program=purpose+':'+purposedescription, line_id=governmentname+propnumber+electiondate, amount, prior_amount=null, doc_url=portal, published_at=electiondate, incumbent_ticker=null)"
+  ladder_fit: "data_landed L2 per election load ('tx_bonds: N propositions, $X carried'); none per-row"
+  scores: {lead: 5, uniqueness: 4, materiality: 1, cleanliness: 2, build_cost: 5}
+  composite: 27
+  tier: P1
+  validation: "lead-lag: statewide carried $ by class (12m sum, YoY) vs next-4Q Texas-weighted revenue surprise of the sector basket; event study on sector basket CAR(-5,+20) around May/November election dates split by carried $ surprise vs pre-election Ballotpedia list total"
+  verified: "yes 2026-09-11"
+  caveats: "Texas only (the one state with a clean structured file; California (CDE) and others are PDFs/HTML); purpose taxonomy is coarse ('Other' = most water districts) so classification runs on free-text purposedescription; MUD elections with 2 voters are developer-controlled districts (real money, but the authorization is a formality); issuer-reported with lag; the Comptroller HB 103 database (Dec 2025) was not fetched"
+
+- id: txdot_bid_tabs
+  name: "TxDOT Bid Tabulations — every bid on every letting (vendor, low-bidder flag, bid total, engineer's estimate, let date, county, project type)"
+  provider: "Texas Department of Transportation via Texas Open Data Portal (dashboard at txdot.gov/business/road-bridge-maintenance/contract-letting/bid-tabulations-dashboard.html)"
+  endpoint: "https://data.texas.gov/resource/de7b-7dna.json?$where=low_bidder_flag=true AND project_actual_let_date >= '2026-01-01'&$select=vendor_name,project_id,project_name,county,project_type,bid_total_amount,sealed_engineer_s_estimate,project_actual_let_date&$group=vendor_name,project_id,project_name,county,project_type,bid_total_amount,sealed_engineer_s_estimate,project_actual_let_date&$limit=5000 ; row count 1,059,031 (one row per bid item per bidder) ; older direct pages (/business/letting-bids/bid-tabulations.html) 404"
+  access: "free"  # SODA (00 socrata_soda)
+  cadence: "monthly statewide letting (first Wednesday-ish) + district lettings; rows post within days of the letting"
+  history: "rolling 24 months on the portal (verified rows 2025-2026); older years require TxDOT archive requests"
+  measures: "vendor_name, bid_rank_sequence_number, low_bidder_flag, bid_total_amount, sealed_engineer_s_estimate, project_id/CSJ, project_name, county, district_division, highway, project_type/classification, spec book year, federal_project_number, project_estimated_let_date, project_actual_let_date, maximum working days, DBE goal, per-item unit prices"
+  mechanisms: [award, outlay]
+  levels: [state, municipal]
+  lead_thesis: "the letting IS the award for highway work: low bidder + bid total are public the day of the letting, weeks before contract execution and 6-24 months before revenue; the bid/estimate ratio across all bidders is a pricing-power gauge for aggregates and paving; per-item unit prices (asphalt, concrete, aggregate) are a cost index. Listed names present as low bidders in the 24-month window: Texas Materials Group (CRH) 3,979 item rows, Webber LLC (Ferrovial, FER) 2,687, Knife River Corporation - South (KNF) 1,347, Lone Star Paving (ROAD) 1,273, Granite Construction Co (GVA) 350; Pulice Construction (ACS/Dragados) and Williams Brothers / Hunter Industries / Zachry (private) dominate the big jobs (max low bids $206M, $222M, $94M, $69M); NO Sterling (STRL) low bids in the window"
+  lead_time: "letting -> execution 2-6 weeks -> revenue 6-24 months; bid/estimate ratio leads aggregates pricing 1-2 quarters"
+  tickers: [ROAD, KNF, GVA, VMC, MLM, STRL, PRIM, ACA, EXP, USLM, ASTE]
+  mapping: "vendor_name -> resolve with EX-21 alias step (subsidiary names: Lone Star Paving -> ROAD, Knife River Corporation - South -> KNF, Texas Materials Group -> CRH (NYSE-listed foreign parent), Webber -> FER); aggregates suppliers (VMC/MLM) are NOT in the file -> sector overlay by letting volume"
+  materiality_basis: "largest single low bid in window $221.6M (Williams Brothers, private); listed: Webber $155.6M vs FER (~$30B) <1%; Lone Star Paving typical $5-40M vs ROAD $6.94B <1%; Knife River South typical $2-20M vs KNF $4.9B <0.5%; Granite $10-50M vs $6.42B <1% -> materiality 2 (volume matters in aggregate, single jobs never do)"
+  signal_sketch: "dedupe to (project_id, vendor) using max(bid_total_amount); per ticker: trailing-3m sum of low-bid $ -> YoY vs prior year -> z-score -> +1 * z (award momentum); market-wide: median(low bid / engineer's estimate) 3m -> z -> +1 for VMC/MLM/KNF/ROAD when rising (pricing power), -1 for state-DOT-exposed contractors when falling below 0.9 (underbidding); dated project_actual_let_date"
+  pipeline_fit: "gov_pipeline(level='state', jurisdiction='TX', agency='TxDOT:'+district_division, notice_id=project_id, stage='letting', title=project_name, naics='237310', est_value=bid_total_amount (low bidder), est_award_date=project_actual_let_date, incumbent_ticker=resolved low bidder, published_at=project_actual_let_date, url=dashboard) ; unit prices -> commodity_series-style raw table (out of scope here)"
+  ladder_fit: "data_landed L2 per letting ('txdot letting: N projects, $X low bids, bid/estimate=r'); per-row L3 only when a resolved listed low bidder's bid/market_cap >= 2% (rare: sub-$1B caps)"
+  scores: {lead: 3, uniqueness: 4, materiality: 2, cleanliness: 4, build_cost: 5}
+  composite: 27
+  tier: P1
+  validation: "lead-lag: per-ticker 3m low-bid $ YoY vs next-2Q revenue surprise for ROAD/KNF/GVA (Texas share from 10-K); bid/estimate ratio (3m median) vs VMC/MLM next-2Q price/mix disclosure; event study CAR(-1,+10) around letting dates for ROAD/KNF when monthly low-bid $ is a top-decile surprise"
+  verified: "yes 2026-09-11"
+  caveats: "one state (Texas ~ 10% of US highway lettings); other DOTs publish bid tabs as PDFs or through Bidx/AASHTOWare (Caltrans ppmoe.dot.ca.gov is a JS portal; Bidx requires login for tabs) -> chapter 04 covers state DOT portals; rows are per bid item (multiply-counted totals: always dedupe); 24-month window only; vendor names are subsidiaries/DBAs; the prime's subs and aggregate suppliers are invisible"
+
+- id: city_cip_open_data
+  name: "Capital improvement plans / capital commitment plans as open data (NYC OMB commitment plan + CPDB, NY MTA capital dashboard + 2025-2029 ACEP, Austin, Dallas, Boston, Montgomery County MD)"
+  provider: "NYC OMB + DCP (data.cityofnewyork.us), NY MTA (data.ny.gov), City of Austin, City of Dallas, City of Boston (CKAN), Montgomery County MD, Ramsey County MN, State of CT (LoCIP)"
+  endpoint: "NYC Capital Commitment Plan https://data.cityofnewyork.us/resource/2cmn-uidm.json (pub_date, projtype, budline, funding, year1..5 amounts, $000) ; NYC CPDB commitments https://data.cityofnewyork.us/resource/djxg-kcfi.json (ccpversion, projectid, agency, plancommdate, totalcityplannedcommit, typc) ; MTA capital dashboard https://data.ny.gov/resource/wcsa-vkhf.json ; MTA 2025-2029 ACEP https://data.ny.gov/resource/6ifx-7aaq.json (project_title, total_budget $M) ; Austin Capital Open Budget https://datahub.austintexas.gov/resource/ad5y-pg42.json + Public Improvement Bonds Overview s39q-8hvy ; Dallas CIP https://www.dallasopendata.com/resource/vtsj-956s.json (stale 2021) + Bond 2024 Locations 85fu-45q3 ; Boston Capital Plan CSV https://data.boston.gov/dataset/capital-budget (resource c62d666e) ; Montgomery County MD CIP status https://data.montgomerycountymd.gov/resource/626z-efrk.json (stale 2023) ; discovery: https://api.us.socrata.com/api/catalog/v1?q=capital%20improvement%20program&only=datasets"
+  access: "free"  # SODA / CKAN; no key
+  cadence: "NYC: 3-4 commitment-plan publications per year (pub_date), CPDB with each budget cycle (ccpversion fisa_2026); MTA: monthly dashboard refresh; others annual with the budget"
+  history: "NYC commitment plan 2016+; MTA dashboard 2015-2019 plan onward; Austin/Dallas/Boston current plan only"
+  measures: "planned commitment $ by budget line / project / agency and fiscal year (NYC: 5-year window, city vs non-city funding; CPDB: plancommdate = planned COMMITMENT date per project, project description); MTA: project title + total budget (e.g. 'Purchase 355 New B-Division Cars' $1,775M; 'Purchase New A-Division Cars' $3,950M); Dallas: bond program project + bondamount + status; Boston: project + funding + FY"
+  mechanisms: [authorization, pipeline]
+  levels: [municipal]
+  lead_thesis: "a planned commitment with a date is the municipal pipeline calendar 1-5 years ahead; MTA rolling-stock lines are the largest single vendor-mappable items in US transit (but the car builders are Kawasaki/Alstom/Siemens/Stadler/CAF — foreign; US-listed exposure is WAB components and J/ACM/STN engineering); NYC CPDB's plancommdate lets a scorer know WHEN a $ line becomes an RFP"
+  lead_time: "12-60 months to award; CPDB plancommdate -> award 0-12 months"
+  tickers: [WAB, J, ACM, STN, TTEK, TPC, XYL, MWA, JCI, TT, CARR, VMC, MLM]
+  mapping: "program -> incumbent table (NYC agency + project type -> prior DDC/DEP/DOT awards from checkbook_nyc contracts; MTA -> prior car/signal contractors) else sector -> pure-plays; vendor never named in the plan"
+  materiality_basis: "MTA A-Division cars $3.95B vs Alstom/Kawasaki (foreign) — n/a for US listing; WAB share unknowable; NYC DDC borough jails program ($2.95B Brooklyn to TPC vs $4.10B cap = 72%) was visible as a budget line years before award but not attributable to a vendor until the award -> materiality 1 at plan stage"
+  signal_sketch: "diff successive plan versions: per (agency, program) planned commitment for the next 24 months -> YoY change -> map via incumbent table (share-weighted) or sector basket -> +1 * z, dated pub_date; plancommdate rows within 6 months -> gov_pipeline stage='planned_commitment' with est_value"
+  pipeline_fit: "gov_budget_lines(level='municipal', jurisdiction='NYC'|'NYMTA'|..., fiscal_year, agency, program=budline/project_title, line_id, amount, prior_amount (from previous pub_date), doc_url, published_at=pub_date, incumbent_ticker) ; CPDB -> gov_pipeline(stage='planned_commitment', est_award_date=plancommdate)"
+  ladder_fit: "data_landed L2 per plan publication ('nyc capital plan {pub_date}: top movers'); L3 for single lines >= $500M with a known incumbent"
+  scores: {lead: 5, uniqueness: 4, materiality: 1, cleanliness: 2, build_cost: 3}
+  composite: 25
+  tier: P1
+  validation: "lead-lag: NYC/MTA planned commitment YoY by class vs next-4Q revenue surprise of the mapped basket (WAB transit segment, J/ACM Americas); event study on incumbent CAR around plan publications with >= 20% line growth for programs where an incumbent holds the prior award"
+  verified: "yes 2026-09-11"
+  caveats: "of the top-30 cities only NYC (commitment plan + CPDB), NY MTA, Austin, Dallas (stale), Boston, Montgomery County (stale), Ramsey County publish structured plans; LA, Chicago, SF, Houston, Phoenix, Philadelphia, San Diego (data.sandiego.gov CIP page 404) are PDF/ArcGIS/custom -> PDF table extraction for the rest; plans slip constantly (commitment != obligation); NYC amounts are in $000; schemas differ per city"
+
+- id: epa_wifia_loans
+  name: "EPA WIFIA closed loans — borrower, project, state, close date, loan amount (large dated water/wastewater capital commitments)"
+  provider: "US EPA Water Infrastructure Finance and Innovation Act program"
+  endpoint: "https://www.epa.gov/wifia/wifia-closed-loans (HTML table, 155 loan rows on 2026-09-11; per-loan fact-sheet PDFs linked) ; selected/invited projects: https://www.epa.gov/wifia (letters of interest / selected projects pages)"
+  access: "free"  # static HTML; no key
+  cadence: "event-driven; ~20-40 closings per year"
+  history: "2018 (first closings) to present"
+  measures: "Borrower, Project Name, State, Close Date, Loan Amount, environmental compliance; e.g. Grand Prairie Water Commission (IL) Alternative Water Source Program $610M closed 2026-03-26; Yorkville (IL) WaterLink $170M 2026-09-03; Amador Water Agency (CA) $58M 2026-05-15; South Sioux City (NE) WWTP expansion $40M 2026-05-27"
+  mechanisms: [authorization, pipeline]
+  levels: [municipal, state]
+  lead_thesis: "WIFIA covers up to 49% of a project's eligible cost, so a closing reveals a fully-financed water program roughly twice the loan size that will be bid over the next 1-4 years: transmission pipe (NWPX), valves/hydrants (MWA), meters/AMI (BMI, ITRI), pumps (XYL, GRC, FELE), distribution (CNM), engineering (J, ACM, TTEK, STN, BWMN); regulated utilities (AWK, WTRG, CWT, SJW) are themselves borrowers"
+  lead_time: "close -> construction contracts 3-18 months -> equipment orders 6-30 months"
+  tickers: [NWPX, MWA, XYL, BMI, ITRI, CNM, GRC, FELE, ZWS, WTS, J, ACM, TTEK, STN, BWMN, AWK, WTRG, CWT, SJW, MSEX, ERII, CWCO]
+  mapping: "sector -> pure-plays by project type (transmission/regional supply -> NWPX + pipe; treatment -> XYL/ERII/CWCO; distribution -> MWA/CNM/BMI); borrower -> ticker when the borrower is a listed utility (AWK/WTRG/CWT/SJW: capex confirmation, not new cash)"
+  materiality_basis: "$610M Grand Prairie program -> ~$1.2B project; if 10% is large-diameter steel pipe ($120M) vs NWPX $1.34B = 9% but NWPX's share of that pipe is unknown -> ex ante materiality 1; the pipe award itself (chapter 05 legistar/board records or NWPX press) is the tradeable event"
+  signal_sketch: "monthly sum of closed loan $ x2 (program size) by project type -> 12m YoY z-score -> +1 * z to the sub-sector basket, 18-month linear decay; per-loan rows >= $250M also emitted as pipeline events"
+  pipeline_fit: "gov_pipeline(level='municipal', jurisdiction=state+':'+borrower, agency='EPA WIFIA', notice_id=fact-sheet URL, stage='financing_closed', title=project, naics='237110', est_value=loan*2, est_award_date=close+6mo, incumbent_ticker=null, published_at=close date, url)"
+  ladder_fit: "data_landed L2 per new closing; L3 'WIFIA close: {borrower} {$}' when loan >= $250M (research the program's pipe/treatment scope and bidders)"
+  scores: {lead: 4, uniqueness: 4, materiality: 1, cleanliness: 2, build_cost: 4}
+  composite: 24
+  tier: P1
+  validation: "lead-lag: 12m WIFIA close $ (x2) by type vs next-4Q revenue surprise of NWPX / MWA / BMI; event study NWPX CAR(-5,+20) around closings of transmission/supply programs >= $250M vs closings of treatment-only programs (placebo)"
+  verified: "yes 2026-09-11"
+  caveats: "HTML table only (stable but unversioned); WIFIA is a subset of water capital (SRF and muni bonds fund the rest — see epa_srf_public_portal, msrb_emma); private borrowers and state SRF-leveraged loans (SWIFIA) mixed in; close date lags project selection by 6-18 months (the 'selected projects' page is the earlier, less structured stage)"
+
+- id: school_construction_hvac
+  name: "School construction + HVAC demand from bond-funded school building programs (Texas structured file + Ballotpedia school-district bond lists + California)"
+  provider: "derived — tx_bond_elections (purpose='Building', governmenttype='ISD') + ballotpedia_local_measures (School district bonds topic) + CA (ballotpedia.org/School_bond_elections_in_California, HTTP 200)"
+  endpoint: "https://data.texas.gov/resource/kbmc-qmvg.json?$where=purpose='Building' AND result='Carried' AND electiondate >= '2025-01-01'&$select=governmentname,electiondate,amount,purposedescription ; https://ballotpedia.org/School_district_bonds_ballot_measures ; https://ballotpedia.org/School_bond_elections_in_California"
+  access: "free"  # SODA for Texas; HTML for Ballotpedia (ToS: no automated bulk use)
+  cadence: "May + November election dates (Texas), plus March/June/November for California"
+  history: "Texas structured 2005+; Ballotpedia lists 2008+ (coverage of local measures is by-state and partial before 2016)"
+  measures: "district, election date, authorized amount, result; Ballotpedia adds measure title (often 'Upgrade and Repair Public Schools Facilities Bond Measure') and per-measure pages with the amount"
+  mechanisms: [authorization]
+  levels: [municipal]
+  lead_thesis: "K-12 bond programs are ~40-50% mechanical/electrical/plumbing by value in renovation-heavy programs; carried $ leads HVAC OEM K-12 bookings (JCI, TT, CARR, LII, AAON commercial), mechanical contractors (FIX, LMB, IESC, APG) and controls by 12-30 months; Texas alone authorized $18.4B of 'Building' bonds since 2025-01-01 (122 carried) with $5.4B defeated"
+  lead_time: "12-30 months to HVAC orders; 18-36 months to revenue"
+  tickers: [JCI, TT, CARR, LII, AAON, MOD, FIX, LMB, IESC, APG, STRL]
+  mapping: "sector -> pure-plays with K-12 exposure weights from 10-K vertical disclosures (AAON and FIX cite education as a top vertical; JCI/TT/CARR diversified); contractors are private except FIX/LMB/IESC/APG"
+  materiality_basis: "$18.4B TX school building bonds over ~3 years x ~15% HVAC share = ~$0.9B/yr across all OEMs vs AAON $11.2B cap (even at 20% share ~1.6%/yr) -> materiality 1"
+  signal_sketch: "12m rolling carried school-building $ (TX structured + Ballotpedia counts for other states) -> YoY z -> +1 * z x K-12 weight per ticker with 18-month lag; defeat rate as a negative modifier"
+  pipeline_fit: "gov_budget_lines(level='municipal', jurisdiction=district, fiscal_year, agency='ISD', program='school_building', line_id, amount, published_at=electiondate) — same table as tx_bond_elections with program tag"
+  ladder_fit: "none (sector overlay); L2 summary only"
+  scores: {lead: 5, uniqueness: 3, materiality: 1, cleanliness: 1, build_cost: 4}
+  composite: 23
+  tier: P1
+  validation: "lead-lag: TX+CA carried school-building $ (12m, lagged 4-6 quarters) vs AAON / FIX education-vertical revenue growth and JCI/TT Americas commercial HVAC orders; placebo = residential HVAC names"
+  verified: "yes 2026-09-11"
+  caveats: "Texas is the only state with a clean file; Ballotpedia is HTML lists (amounts sit on per-measure pages); HVAC share of bonds varies (new builds vs renovations); OEMs are national and diversified so the signal is a weak overlay; FIX/LMB/IESC are also data-center-driven now, swamping K-12"
+
+- id: city_checkbooks
+  name: "City open checkbooks — vendor-level payments (NYC Checkbook API, Chicago, Los Angeles, San Francisco, Boston, Denver, Austin, Dallas)"
+  provider: "NYC Comptroller (Checkbook NYC XML API); City of Chicago, LA Controller, SF Controller, Denver (Socrata/SODA); City of Boston (CKAN datastore)"
+  endpoint: "NYC: POST https://www.checkbooknyc.com/api with XML <request><type_of_data>Spending</type_of_data>...<criteria><name>payee_name</name><type>value</type><value>TUTOR PERINI CORPORATION</value></criteria><criteria><name>fiscal_year</name>...2025</criteria></search_criteria><response_columns>...</request> (verified 176 records; payee_name is EXACT match — 'MOTOROLA SOLUTIONS INC' returns 0, name variants matter; type_of_data=Contracts needs category + status in {pending,registered}) ; Chicago https://data.cityofchicago.org/resource/s4vu-giwb.json?$where=upper(vendor_name) like '%MOTOROLA%' (6 cols: voucher, amount, check_date, department, contract_number, vendor_name) ; LA https://controllerdata.lacity.org/resource/pggv-e4fn.json (61 cols incl vendor_name, dollar_amount, transaction_date, department_name, po_num) ; SF https://data.sf.gov/resource/n9pm-xkyq.json (vendor, vouchers_paid, contract_number, contract_title; data.sfgov.org redirects; $group queries on the old host returned 403) ; Boston https://data.boston.gov/api/3/action/datastore_search?resource_id=7afd05bc-34ec-4a1c-b470-bf43ea584f81&q=MOTOROLA ('Vendor Name', 'Monetary Amount', 'Entered', Dept Name) ; Denver https://data.colorado.gov/resource/wnau-xrqi.json (payee, amount, paymentdate) ; Austin https://datahub.austintexas.gov/resource/8c6z-qnmj.json (lgl_nm, chk_eft_iss_dt) ; Dallas https://www.dallasopendata.com/resource/x5ih-idh7.json (vendor, chksubtot) ; Seattle: no vendor-level checkbook found on data.seattle.gov (catalog returns 0 for checkbook/payments/expenditure)"
+  access: "free"  # SODA/CKAN unkeyed; NYC XML API unkeyed (00 socrata_soda for SODA mechanics)
+  cadence: "daily-weekly loads (LA rows dated 2026-09-01 present on 2026-09-11; Boston entries 7/7/2026; Chicago updated 2026-09-11)"
+  history: "NYC FY2010+; Chicago 1996+; LA FY2013+; SF FY2013+; Boston FY2011+; Denver 2016+"
+  measures: "payee/vendor name, amount, payment date, department/agency, contract or PO number, expense category; sampled listed vendors: Chicago OEMC -> Motorola Solutions Inc $24.50M (2024) + $22.93M (2023) on contract 66808, $12.25M (2024) contract 33939; LA Police/Fire/Harbor -> Motorola FY2026 $4.84M + $3.34M + $1.0M; NYC Dept of Correction -> Tutor Perini checks $99,999,999.00 (2024-12-02) and $88,909,602.58 in FY2025; Boston Emergency Preparedness -> Motorola Solutions $50,000 (2026-07-07); Chicago Aviation -> Johnson Controls Fire Protection LP $0.41M (2024)"
+  mechanisms: [outlay, award]
+  levels: [municipal]
+  lead_thesis: "vendor-level payments are the municipal outlay confirmation (mechanism 4): a vendor's trailing-3m city receipts accelerating vs plan confirms an earlier board award is converting to revenue; NYC's Contracts type is also a registered-contract feed (award stage) with vendor + max amount"
+  lead_time: "trailing (payments lag work 30-90 d) ; NYC registered contracts: 0-30 d after award"
+  tickers: [TPC, MSI, JCI, TYL, AXON, XYL, WAB, CMI, J, ACM, STN, AMRC, WLDN]
+  mapping: "vendor_name -> resolve with EX-21 aliases; each city spells the same vendor differently ('MOTOROLA SOLUTIONS INC' vs 'Motorola Solutions, Inc.' vs 'MOTOROLA INC FKA SUNCOAST') -> normalize before resolve; NYC exact-match API needs the alias list first"
+  materiality_basis: "NYC -> TPC $188.9M in two FY2025 checks vs $4.10B = 4.6% (a quarter's worth of the Brooklyn jail); Chicago -> MSI $24.5M/yr vs $65.6B = 0.04%; LA -> MSI ~$9M vs $65.6B = 0.01% -> materiality 2 (material only for contractors with a single dominant municipal program)"
+  signal_sketch: "per (city, vendor): monthly paid $ -> ticker via resolve -> trailing-3m sum vs same period prior year and vs the vendor's board-approved contract value burn rate -> +1 when ahead of plan / -1 when stalled, dated month-end; only emit when 12m city receipts / market_cap >= 1%"
+  pipeline_fit: "gov_outlays(level='municipal', jurisdiction=city, agency=department, vendor_name, ticker, period=month, amount, source='checkbook:<city>/<dataset>') ; NYC Contracts -> gov_pipeline(stage='registered_contract')"
+  ladder_fit: "data_landed L2 per city load; L3 'city payments: {vendor} 3m receipts {$} = X% of cap' when X >= 2%"
+  scores: {lead: 2, uniqueness: 4, materiality: 2, cleanliness: 4, build_cost: 3}
+  composite: 23
+  tier: P1
+  validation: "lead-lag: per-vendor trailing-3m municipal receipts (sum over 8 cities) YoY vs next-quarter revenue surprise for names with >= 20% municipal revenue (TPC, AMRC, WLDN, TYL); does acceleration ahead of a quarter-end predict the beat? (chapter 06 owns the cross-level outlay test)"
+  verified: "yes 2026-09-11"
+  caveats: "8 schemas; NYC is XML-POST with exact-match names and no LIKE; Chicago check_date is a bare year for pre-2025 rows; SF host moved to data.sf.gov (aggregates on the old host 403); Boston is CKAN not SODA; Seattle absent; payments lag cash-relevant events, so this is confirmation not lead; vendor names are subsidiaries (Motorola Solutions Connectivity, JCI Fire Protection LP)"
+
+- id: ntd_fleet_inventory
+  name: "National Transit Database annual vehicle tables — fleet size, type and age by agency (replacement-demand forecast + OEM-share mapping)"
+  provider: "FTA National Transit Database, mirrored on datahub.transportation.gov (Socrata)"
+  endpoint: "https://datahub.transportation.gov/resource/nimp-626k.json (2022-2024 NTD Annual Data - Vehicles (Type Count by Agency): agency, ntd_id, report_year, bus, articulated_bus, cutaway, light_rail_vehicle, ..., *_ulb = beyond useful life benchmark) ; age distribution https://datahub.transportation.gov/resource/6abt-uhgq.json ; vehicles + energy summary 3y6r-62w3 (2024) ; the full Revenue Vehicle Inventory with manufacturer code lives at https://www.transit.dot.gov/ntd/data-product/2024-annual-database-revenue-vehicle-inventory (transit.dot.gov returns 403 to automated fetch; Excel download by browser)"
+  access: "free"  # SODA (00 socrata_soda); transit.dot.gov blocks non-browser clients
+  cadence: "annual (report year N published ~October N+1; 2024 tables updated 2026-09-03)"
+  history: "annual 1991+ (legacy files); Socrata mirror 2022-2024"
+  measures: "vehicles by type and by agency with counts beyond useful life (e.g. King County Metro 2024: 516 buses of which 181 past ULB, 576 articulated (145 past ULB), 174 trolleybuses); RVI (browser download) adds manufacturer, model year, seating, fuel, active/inactive"
+  mechanisms: [pipeline]
+  levels: [municipal]
+  lead_thesis: "buses past their 12-year/500k-mile useful-life benchmark are the replacement backlog that FTA formula + Low-No dollars will fund; the RVI manufacturer field gives each agency's incumbent OEM (New Flyer, Gillig, Proterra->Phoenix, ENC, Nova, Alstom/Siemens/Kawasaki for rail) so that fta_bus_grants_fr and legistar_board_awards rows can be mapped to an OEM share"
+  lead_time: "12-36 months (backlog -> procurement -> delivery)"
+  tickers: [WAB, CMI, ALG, FSS]  # US-listed transit-bus pure-plays do not exist in the KB: NFI Group is TSX-listed (NFYEF OTC, absent from securities), Gillig private, Proterra bankrupt (Phoenix Motor PEV absent from KB), ENC listed-parent status unverified (REV Group announced an exit from ENC in 2024); rail car builders are foreign
+  mapping: "program -> incumbent table: agency -> OEM share from RVI; OEM -> ticker only for WAB (rail components, transit), CMI (engines) — otherwise sector overlay with no clean US ticker"
+  materiality_basis: "national bus replacement backlog ~ thousands of vehicles x ~$1M = low $billions/yr; vs WAB $46.5B / CMI $98.8B -> <1% -> materiality 1"
+  signal_sketch: "per agency: vehicles past ULB / total -> backlog ratio -> combined with FTA grant $ per agency (fta_bus_grants_fr) -> expected orders by OEM (RVI share) -> per ticker only where an OEM is listed; realistic use = mapping table, not a signal"
+  pipeline_fit: "incumbent table only (agency -> OEM -> ticker) for gov_pipeline.incumbent_ticker on transit rows; no fact rows"
+  ladder_fit: "none"
+  scores: {lead: 3, uniqueness: 4, materiality: 1, cleanliness: 2, build_cost: 4}
+  composite: 22
+  tier: P1
+  validation: "n/a as a standalone signal; used as the mapping layer in the fta_bus_grants_fr and legistar_board_awards validations"
+  verified: "yes 2026-09-11"
+  caveats: "annual and ~10 months stale; manufacturer field only in the RVI (browser download); no US-listed bus OEM to trade -> the transit-rolling-stock channel is mostly untradeable in this account (foreign listings not RH-tradable); useful-life benchmark counts are self-reported"
+
+- id: ballotpedia_local_measures
+  name: "Ballotpedia local ballot measures — school, transit, water and general-obligation bond measures with election dates and results"
+  provider: "Ballotpedia (Lucy Burns Institute); paid data API at developer.ballotpedia.org (GitBook docs: 'reach out to your Ballotpedia sales contact')"
+  endpoint: "https://ballotpedia.org/Local_ballot_measure_elections_in_2026 (HTTP 200, 159 KB) ; https://ballotpedia.org/School_district_bonds_ballot_measures (200, 1.4 MB: text lists of 'District, State, Measure X, Bond Measure (Month Year) - On the ballot'; 1,777 school-district bond mentions, 232 mentions of 2026) ; https://ballotpedia.org/School_bond_elections_in_California (200) ; topic index https://ballotpedia.org/Ballot_Measures:_Topics ; API docs https://developer.ballotpedia.org/ (paid; not tested)"
+  access: "free"  # HTML browsing; ToS restricts automated bulk extraction; API is paid
+  cadence: "continuous edits; election results within days of each election"
+  history: "local measures by state from ~2008; comprehensive coverage of the 100 largest cities + all measures in a subset of states since 2016"
+  measures: "measure title, jurisdiction (district/city/county), state, election date, topic (school bonds, transit, water, parks, public safety), status (On the ballot / Approved / Defeated); per-measure pages carry the authorized amount, tax rate, and project list"
+  mechanisms: [authorization]
+  levels: [municipal]
+  lead_thesis: "the only national forward calendar of bond referendums: measures are listed months before the vote (dated authorization event with a known decision date), so the scorer can position around the vote for the sector basket and look up the amount/project list on the measure page"
+  lead_time: "listing -> election 2-6 months; election -> spend 12-36 months"
+  tickers: [JCI, TT, CARR, AAON, FIX, VMC, MLM, KNF, ROAD, XYL, MWA, BMI, WAB]
+  mapping: "sector -> pure-plays by topic (school -> HVAC/construction; transit -> WAB/engineering; water -> pipe/meters/pumps); no vendor named"
+  materiality_basis: "sector-level; single measures range $10M (rural ISD) to $9B (LA Metro-type sales-tax measures) vs $5-100B caps -> materiality 1"
+  signal_sketch: "scrape topic pages weekly (respecting ToS: low rate, attribution) -> new measures with date + topic -> per-measure page for amount -> forward calendar; on result: carried $ by topic -> same transform as tx_bond_elections for non-Texas states"
+  pipeline_fit: "gov_budget_lines(level='municipal', jurisdiction=district/city, fiscal_year, agency=topic, program=measure title, line_id=measure URL, amount, published_at=election date, doc_url)"
+  ladder_fit: "data_landed L2 weekly ('ballotpedia: N new bond measures, next election {date}'); L3 for single measures >= $1B (transit/water programs) to research the project list and likely bidders"
+  scores: {lead: 5, uniqueness: 3, materiality: 1, cleanliness: 2, build_cost: 2}
+  composite: 22
+  tier: P1
+  validation: "event study on sector baskets CAR(-5,+20) around election dates conditioned on carried-vs-defeated for measures >= $500M; lead-lag of national carried $ by topic (12m) vs sector basket next-4Q revenue surprise"
+  verified: "yes 2026-09-11"
+  caveats: "HTML lists, not tables (no <table> markup; measures are in wikitext lists) -> parser is brittle; amounts require a second fetch per measure; coverage outside the top-100 cities and covered states is partial; ToS forbids bulk automated extraction — a licensed API is the compliant path (paid); Texas is better served by tx_bond_elections"
+
+- id: fta_bus_grants_fr
+  name: "FTA discretionary bus grants (Low-No 5339(c), Buses & Bus Facilities 5339(b)) and formula apportionments via Federal Register notices + USAspending (transit.dot.gov blocks automated fetch)"
+  provider: "Federal Transit Administration (USDOT) via federalregister.gov API and USAspending (00 usaspending_api)"
+  endpoint: "FR search: https://www.federalregister.gov/api/v1/documents.json?conditions[agencies][]=federal-transit-administration&conditions[term]=\"apportionments, allocations, and program information\"&order=newest ; FY2026 bus selections https://www.federalregister.gov/documents/2026/03/17/2026-05152/... (raw text https://www.federalregister.gov/documents/full_text/text/2026/03/17/2026-05152.txt: '$388,279,883 for 34' projects, Table 1 rows 'State | Recipient | Project ID | Description | Amount', e.g. 'AK | Manokotak Village | D2026-BUSC-100 | Purchase expansion bus | $205,000') ; FY2025 apportionments notice 2025-09-15 (2025-17784) ; USAspending POST https://api.usaspending.gov/api/v2/search/spending_by_award/ with program_numbers ['20.526'] (verified: Chicago Transit Authority IL-2025-028 $444,450,133 start 2025-08-22, description names 100 clean-diesel buses + 17 railcars) ; FTA pages https://www.transit.dot.gov/funding/apportionments and /lowno return 403 to curl and to WebFetch"
+  access: "free"  # FR API and USAspending are anonymous; transit.dot.gov requires a real browser
+  cadence: "apportionment notice at FY start (Oct-Dec, later in CR years: FY2025 notice 2025-09-15); competitive selections annually (Jan-Mar); USAspending grant rows within ~30 d of obligation"
+  history: "FR notices 1994+; USAspending assistance 2008+"
+  measures: "per-recipient grant $, project description (vehicle counts, fuel type, facility), state; apportionment tables by urbanized area and state; no OEM named in FY2026 selections (0 mentions of New Flyer/Gillig/Proterra/Nova in the text)"
+  mechanisms: [authorization, pipeline]
+  levels: [federal, municipal]
+  lead_thesis: "a federal bus grant is 80% of a specific agency's bus order 3-12 months before the procurement: agency + vehicle count + fuel type are known, so OEM share (ntd_fleet_inventory) or the subsequent board award (legistar_board_awards) resolves the vendor; formula apportionments are the predictable base"
+  lead_time: "selection -> board award 3-12 months -> delivery 12-30 months"
+  tickers: [WAB, CMI, BLBD]  # BLBD is school buses (EPA Clean School Bus, chapter 03), not FTA; no US-listed transit-bus OEM in the KB
+  mapping: "program -> incumbent table (agency -> OEM via NTD RVI) -> ticker only when the OEM is listed (rare); otherwise sector -> WAB/CMI overlay"
+  materiality_basis: "FY2026 program $388M total across 34 recipients; largest single transit bus orders ~$300-400M (LA Metro 220 BEBs $337.7M) vs the OEMs' caps (NFI ~C$2B, not tradeable here) -> would be 15%+ for NFI, ~0 for any KB name -> materiality 1 for this account"
+  signal_sketch: "parse FR Table 1 rows -> (agency, $, vehicle count, fuel) -> expected order value -> OEM share -> ticker; emit +1 * (expected order/market_cap)/0.05 only for listed OEMs; USAspending rows as confirmation"
+  pipeline_fit: "gov_pipeline(level='federal', jurisdiction=state, agency='FTA', notice_id=Project ID (D2026-BUSC-xxx), stage='grant_selected', title=description, naics='336120', est_value=amount/0.8, est_award_date=+6mo, incumbent_ticker=OEM if listed, published_at=FR publication_date, url)"
+  ladder_fit: "data_landed L2 per FR notice; L3 for single selections >= $50M ('FTA bus grant: {agency} {$} — which OEM holds this fleet?')"
+  scores: {lead: 4, uniqueness: 3, materiality: 1, cleanliness: 1, build_cost: 4}
+  composite: 21
+  tier: P1
+  validation: "event study for WAB/CMI is meaningless (immaterial); the honest test is OEM-level and untradeable here — record the channel for a future universe expansion (TSX names) rather than validate now"
+  verified: "yes 2026-09-11"
+  caveats: "transit.dot.gov 403s automated clients (apportionment tables, Low-No pages, NTD RVI) — Federal Register and USAspending are the machine-readable substitutes; the tradeable transit-bus OEMs are not US-listed; rail rolling stock (Alstom, Siemens, Stadler, Kawasaki, CAF, Hitachi) is foreign; GBX builds freight cars, not transit"
+
+- id: msrb_emma_use_of_proceeds
+  name: "EMMA new-issue par by use-of-proceeds class + official statements naming contractors (chapter-05 signal on top of 00 msrb_emma)"
+  provider: "MSRB (EMMA); paid alternatives ICE Developer Portal MSRB feeds, Bond Buyer, Bloomberg; issuer sites via BondLink"
+  endpoint: "https://emma.msrb.org/ToolsAndResources/NewIssueCalendar (HTTP 200, 113 KB, JS-rendered: server HTML has empty <title>, no issuer rows, cookie-consent + Terms interstitial) ; official statements via issuer/CUSIP-6 pages ; submitter side https://dataport.emma.msrb.org/Home (EMMA Dataport is for issuers/underwriters to UPLOAD, not a data API) ; paid: https://www.msrb.org/Market-Data-and-Research/Data-Subscription-Services-and-Products , https://developer.ice.com/fixed-income-data-services/catalog/msrb-municipal-securities-rulemaking-board ; structured-data prototype: EMMA Labs ; FDTA joint final rule published 2026-06-25 (SEC 33-11420) — municipal data standards deferred to a Phase-2 SEC rulemaking (not yet proposed)"
+  access: "free"  # browsing only; MSRB Terms of Use (updated 2026-01-01) prohibit 'data mining, crawling, scraping, robot or similar automated' access and database creation; bulk = paid subscription
+  cadence: "continuous (calendar forward ~30-60 d; OS within days of pricing)"
+  history: "OS 2009+; trade data 2005+"
+  measures: "issuer, par, sale date, purpose/use of proceeds, underwriter; OS text: project list, engineer's report, sometimes design-build contractor and equipment supplier"
+  mechanisms: [authorization, pipeline]
+  levels: [municipal]
+  lead_thesis: "priced par by use-of-proceeds (water/sewer, school, transit, streets, stadium, broadband) is FUNDED capital 6-24 months before contracts; OS project descriptions occasionally name the contractor (design-build) — the only document-level vendor naming in the muni channel before a board award"
+  lead_time: "6-24 months"
+  tickers: [XYL, MWA, BMI, NWPX, CNM, JCI, TT, CARR, VMC, MLM, GVA, STRL, TPC, WAB, CALX, ADTN, CLFD]
+  mapping: "sector -> pure-plays by use-of-proceeds; named in document (OS) -> vendor_name -> resolve when a contractor is cited"
+  materiality_basis: "issue-level: a $600M water-system issue vs MWA $4.09B cap is 15% of cap in project value but MWA's share is unknowable -> 1; a named design-builder in an OS (e.g. a $500M program naming TPC) would be material but is rare"
+  signal_sketch: "(if licensed) weekly priced par by class -> YoY z -> sector overlay; OS named contractors -> +1 * program $/market_cap event; without a license: L4 manual lookups only"
+  pipeline_fit: "gov_budget_lines(level='municipal', jurisdiction=issuer, fiscal_year, agency=issuer, program=use_of_proceeds, line_id=CUSIP-6+sale date, amount=par, doc_url=OS, published_at=sale date)"
+  ladder_fit: "data_landed L2 per calendar scrape if licensed; L4 tool 'emma_os_lookup(issuer)' for the research ladder when a bond referendum or WIFIA close points at an issuer (manual/browser)"
+  scores: {lead: 4, uniqueness: 4, materiality: 1, cleanliness: 2, build_cost: 1}
+  composite: 21
+  tier: P1
+  validation: "(licensed data only) sector-basket CAR after weekly par surges by class; event study on named contractors in OS text vs unnamed peers"
+  verified: "no: calendar page HTTP 200 but JS-rendered with no rows in server HTML; no public API; Terms of Use prohibit automated access (2026-09-11)"
+  caveats: "legal, not technical, blocker: do not scrape; Dataport is upload-only; the Bond Buyer calendar is paid; FDTA will eventually make OS/continuing disclosures machine-readable but the muni-specific SEC rule is Phase 2 and undated; free upstream substitutes = bond referendums (tx_bond_elections, ballotpedia_local_measures) and CIPs; free downstream = legistar_board_awards"
+
+- id: fhwa_apportion_to_lettings
+  name: "FHWA formula dollars -> state DOT lettings: per-state apportionment (00 fhwa_notices) + Highway Statistics FA-4 obligations + 104(g) semi-annual status, footprint-weighted to aggregates/contractors"
+  provider: "FHWA Office of Policy Information (Highway Statistics), FHWA CFO (104(g) reports), FHWA notices"
+  endpoint: "FA-4 obligations by state and program: https://www.fhwa.dot.gov/policyinformation/statistics/2023/fa4.cfm (HTML table, 53 rows; xls/fa4.xlsx + pdf; e.g. FY2023 California $4,959,702K total, NHPP $2,509,055K) ; series index https://www.fhwa.dot.gov/policyinformation/statistics.cfm ; 104(g) semi-annual status https://www.fhwa.dot.gov/cfo/104g3a/20250331_104g3a/index.html (index page; state tables in linked files) ; FY2026 apportionment notice N 4510.905 (2025-10-01, $56,814,769,844) at https://highways.dot.gov/sites/fhwa.dot.gov/files/n4510905.pdf (403 to automated fetch; legacy fhwa.dot.gov notice pages such as /legsregs/directives/notices/n4510877.cfm return 200)"
+  access: "free"  # HTML/xlsx; highways.dot.gov blocks non-browser UAs, fhwa.dot.gov legacy paths do not
+  cadence: "apportionment: annual (Oct 1) + August redistribution; FA-4: annual (~18 months after FY end); 104(g): semi-annual"
+  history: "Highway Statistics 1945+; FA-4 online 1995+"
+  measures: "apportioned $ by state and program; obligated $ by state and program (FA-4); obligation limitation usage and unobligated balances (104(g))"
+  mechanisms: [authorization]
+  levels: [federal, state]
+  lead_thesis: "apportionment -> obligation -> letting is a 6-24 month chain; the informative parts are the deviations: August redistribution winners (states obligating fast), unobligated balances (states about to accelerate lettings) and IIJA cliff effects (FY2026 is the last IIJA year; the FY2027 reauthorization is the regime event for VMC/MLM/KNF/ROAD/GVA/STRL/PRIM)"
+  lead_time: "6-24 months to lettings; 12-30 months to contractor/aggregates revenue"
+  tickers: [VMC, MLM, KNF, ROAD, GVA, STRL, PRIM, ACA, EXP, USLM, ASTE, TEX]
+  mapping: "sector -> pure-plays with state footprint weights from 10-K (VMC/MLM plant maps; ROAD Southeast + Texas; KNF Northwest/Mountain/South; GVA California/Southwest)"
+  materiality_basis: "Texas ~$5B/yr federal-aid vs ROAD $6.94B / KNF $4.9B: only a slice reaches any one contractor -> materiality 1; the reauthorization step-change is the exception (crowded, chapter 01)"
+  signal_sketch: "per state: apportionment YoY + redistribution share + unobligated balance change -> footprint-weighted sum per ticker -> z -> +1 * z, dated notice date; FA-4 used only to calibrate obligation lag"
+  pipeline_fit: "gov_budget_lines(level='federal', jurisdiction=state, fiscal_year, agency='FHWA', program, line_id=notice/table, amount, prior_amount, doc_url, published_at)"
+  ladder_fit: "none (formula is predictable); L3 only for the reauthorization bill events (chapter 01)"
+  scores: {lead: 4, uniqueness: 3, materiality: 1, cleanliness: 1, build_cost: 3}
+  composite: 20
+  tier: P1
+  validation: "contractor/aggregates CAR(-5,+20) around the October apportionment and August redistribution notices by footprint-weighted YoY surprise; lead-lag of state obligation YoY (104(g)) vs TxDOT/other letting $ 2-4 quarters later (txdot_bid_tabs) and vs KNF/ROAD revenue"
+  verified: "yes 2026-09-11"
+  caveats: "formula dollars are known years ahead (low surprise); FA-4 is ~18 months stale; highways.dot.gov 403s curl/WebFetch (use legacy fhwa.dot.gov paths or a browser); footprint weights are approximate; the reauthorization is a federal (chapter 01) event that dominates everything here"
+
+- id: epa_srf_public_portal
+  name: "EPA State Revolving Fund Public Portal — project-level CWSRF/DWSRF assistance agreements (since 2021) + state Intended Use Plans (PDF) + NIMS state summaries"
+  provider: "US EPA Office of Water (SRF Public Portal = Oracle APEX app on sdwis.epa.gov; IUPs on each state's SRF site; NIMS PDFs on epa.gov)"
+  endpoint: "https://sdwis.epa.gov/ords/sfdw_pub/r/sfdw/owsrf_public/home (HTTP 200) ; reports https://sdwis.epa.gov/ords/sfdw_pub/r/sfdw/owsrf_public/reports (200: 'detailed project specific data is available for projects that have been signed or modified since 2021 ... All reports can be downloaded as excel files using the Download Report button') ; project map https://sdwis.epa.gov/ords/sfdw_pub/r/sfdw/owsrf_public/srf-map (200) ; CWSRF NIMS state PDFs https://www.epa.gov/cwsrf/clean-water-state-revolving-fund-cwsrf-national-information-management-system-reports (200; per-state 2024-05 PDFs) ; DWSRF reports https://epa.gov/dwsrf/reports-and-fact-sheets-about-drinking-water-state-revolving-fund-dwsrf (200; the old /dwsrf/...-national-information-management-system-reports URL is 404) ; IUPs: one PDF per state per year (e.g. state environmental agency 'Intended Use Plan FY2026')"
+  access: "free"  # APEX interactive reports are session-bound (APP_SESSION in page); Excel via button; no documented REST endpoint
+  cadence: "portal: quarterly loads; IUPs: annual (spring-summer, before the state FY); NIMS: annual"
+  history: "project-level 2021+ (portal); summary NIMS: DWSRF 1997+, CWSRF 1988+"
+  measures: "assistance agreement: borrower, state, program, amount, needs category (treatment, transmission/distribution, storage, source, lead service lines), project start/completion, population served, BIL vs base funds; IUP: ranked project list with estimated cost and readiness-to-proceed for the coming year"
+  mechanisms: [authorization, pipeline]
+  levels: [state, municipal]
+  lead_thesis: "the IUP is the forward list (the state names which municipal projects it intends to fund next FY, with $ and category) 6-18 months before construction; the portal's signed agreements are the award stage; category mix (lead service line replacement -> MWA/CNM/ZWS; treatment -> XYL/ERII; transmission -> NWPX) leads sub-sector orders"
+  lead_time: "IUP -> agreement 3-12 months -> construction 6-24 months"
+  tickers: [MWA, CNM, XYL, BMI, NWPX, ZWS, WTS, FELE, GRC, ERII, J, ACM, TTEK, STN, BWMN, AWK, WTRG]
+  mapping: "sector -> pure-plays by needs category; borrower -> ticker for listed utilities (AWK/WTRG subsidiaries borrow from SRFs)"
+  materiality_basis: "BIL SRF ~$7B/yr nationally (EPA: >$21B BIL SRF awarded to states by 2023) across all water vendors vs MWA $4.09B / CNM $9.4B -> a few % of sector revenue, not attributable -> materiality 1"
+  signal_sketch: "portal Excel (quarterly) -> signed $ by category and state -> YoY z -> sub-sector basket overlay; IUP PDFs (50 states) -> next-FY intended $ by category -> earlier version of the same overlay"
+  pipeline_fit: "gov_pipeline(level='state', jurisdiction=state, agency='SRF:'+program, notice_id=agreement id, stage='iup_listed'|'agreement_signed', title=project, naics='237110', est_value=amount, est_award_date, incumbent_ticker=null, published_at, url)"
+  ladder_fit: "data_landed L2 per quarterly portal load; L3 for single agreements >= $200M"
+  scores: {lead: 3, uniqueness: 4, materiality: 1, cleanliness: 2, build_cost: 2}
+  composite: 20
+  tier: P1
+  validation: "lead-lag: signed SRF $ by category (4q sum, YoY) vs MWA / CNM / XYL next-4Q revenue surprise; IUP intended $ vs subsequent signed $ (does the forward list predict?)"
+  verified: "no: portal pages HTTP 200 and list the project-level reports, but rows sit behind the APEX session (Download button) and were not fetched by curl (2026-09-11); NIMS PDFs fetched"
+  caveats: "APEX app: automate with a browser or reverse the ORDS calls (fragile); 50 IUP PDFs with 50 layouts; project-level only since 2021; SRF is ~a third of water capital (bonds and WIFIA fund the rest); vendor never named"
+
+- id: municipal_it_broadband_public_safety
+  name: "Municipal IT, public-safety radio/CAD/body-cam and municipal broadband contracts (Tyler, Motorola Solutions, Axon; Calix/Adtran/Clearfield for city fiber) — dated council/board approvals and payments"
+  provider: "derived — legistar_board_awards (council items), city_checkbooks (payments), vendor press releases; community broadband map at communitynets.org (ILSR)"
+  endpoint: "https://webapi.legistar.com/v1/{client}/matters?$filter=substringof('Motorola',MatterTitle) or substringof('Tyler Technologies',MatterTitle) or substringof('Axon',MatterTitle) ; checkbook rows (see city_checkbooks) ; https://communitynets.org/content/community-network-map (HTTP 200; map page, no CSV/JSON export found) ; municipal fiber bonds appear on EMMA (msrb_emma_use_of_proceeds); BEAD federal broadband is chapter 03"
+  access: "free"
+  cadence: "event-driven (council approvals) + monthly payments"
+  history: "per source"
+  measures: "vendor, contract value, term, agency; payments by year (Chicago OEMC -> Motorola $24.5M in 2024 on contract 66808 + $12.3M on 33939; LA -> Motorola ~$9M FY2026); press: LA-RICS -> Motorola $280M multiyear LMR system (county region, 2015-era); Tyler eFileTexas renewal ~$100M/5y (state, 'largest in company history'); LA County -> Tyler priority-based budgeting (2025-06, $ undisclosed)"
+  mechanisms: [award, recompete_risk]
+  levels: [municipal]
+  lead_thesis: "public-safety radio (P25), CAD/RMS, ERP/permitting and body-cam contracts are 5-15 year, dated, vendor-named municipal decisions with visible recompetes; municipal fiber builds are bond-funded and equipment-heavy (Calix/Adtran/Clearfield ~20-30% of a build) — both are clean on vendor but small vs the vendors' caps"
+  lead_time: "council approval -> revenue 3-24 months (systems), 6-36 months (fiber builds)"
+  tickers: [MSI, TYL, AXON, LHX, CALX, ADTN, CLFD, HLIT, GLW, DY, MTZ, REKR, GNSS, KSCP, EVLV]
+  mapping: "named in document -> resolve (vendor names are clean for MSI/TYL/AXON); fiber -> sector -> CALX/ADTN/CLFD by city-network vendor announcements"
+  materiality_basis: "LA-RICS $280M vs MSI $65.6B = 0.43%; Chicago $24.5M/yr vs MSI = 0.04%; Tyler $100M/5y vs $11.8B = 0.85%; a $100M municipal fiber build with $25M of Clearfield product vs CLFD $0.55B = 4.5% (rare); micro-caps REKR $0.10B / GNSS $0.07B / KSCP $0.03B: a $5M city contract = 5-15% -> materiality 1 for the names that matter, 4 for names too small to trade"
+  signal_sketch: "legistar title match for the vendor list -> +1 * (amount/market_cap)/0.05 dated agenda posting; recompete items naming a competitor -> -0.5 incumbent / +0.5 challenger; only micro-caps clear the 0.5% floor"
+  pipeline_fit: "gov_pipeline(level='municipal', stage='board_award', naics='517'|'541512'|'334220', ...) — same rows as legistar_board_awards, tagged vertical='it_public_safety'|'broadband'"
+  ladder_fit: "L3 only for micro-cap vendors (REKR/GNSS/KSCP/EVLV) with amount/market_cap >= 5%; none for MSI/TYL/AXON"
+  scores: {lead: 3, uniqueness: 3, materiality: 1, cleanliness: 3, build_cost: 3}
+  composite: 20
+  tier: P1
+  validation: "event study for REKR/GNSS/EVLV around council approval postings (amount/market_cap >= 5%) vs micro-cap controls; MSI/TYL/AXON excluded (immaterial by construction)"
+  verified: "yes 2026-09-11"
+  caveats: "the big vendors are too big to move on any municipal contract (this is the cleanest illustration of the materiality axis); micro-caps are illiquid and often not RH-tradable (GNSS rh_tradable null); communitynets.org has no data export; muni broadband bonds are only visible on EMMA (not automatable)"
+
+- id: stadium_convention_deals
+  name: "Stadium / arena / convention-center public financing — council or legislature approvals and bond issues; listed beneficiaries are teams/venues, contractors mostly private"
+  provider: "derived — legistar_board_awards (city/county approvals), state legislatures (chapter 04), msrb_emma_use_of_proceeds (revenue bonds), team-owner disclosures"
+  endpoint: "Legistar client matters with substringof('stadium',MatterTitle) or 'arena' or 'convention center' ; EMMA official statements for the sports-facility revenue bonds (not automatable, see msrb_emma_use_of_proceeds) ; no single endpoint"
+  access: "free"
+  cadence: "a handful of deals per year; multi-month approval sequences"
+  history: "n/a"
+  measures: "public contribution $, financing structure (GO, hotel/rental-car tax revenue bonds, TIF/STAR bonds), approval dates, general contractor and architect where named"
+  mechanisms: [authorization]
+  levels: [municipal, state]
+  lead_thesis: "a public stadium subsidy is a transfer to the team owner; the only US-listed owners are Atlanta Braves Holdings (BATRA, $3.5B; Truist Park, Cobb County) and Madison Square Garden Sports/Entertainment (MSGS $8.9B / MSGE $3.5B; NY property-tax exemption) plus Sphere Entertainment (SPHR, $5.6B; Las Vegas); construction goes to Mortenson, Turner (Hochtief/ACS), Hunt, Clark, Populous (private or foreign); ACM/J appear only as program managers"
+  lead_time: "approval -> construction 6-18 months -> opening 3-4 years"
+  tickers: [BATRA, MSGS, MSGE, SPHR, ACM, J, LYV]
+  mapping: "named in document (team, contractor) -> resolve; almost all teams are private"
+  materiality_basis: "Truist Park public contribution ~$392M (Cobb County, 2013 approval) vs BATRA $3.5B today = 11% (one-off, a decade ago); a $600M+ state contribution to an NFL stadium goes to a private owner -> materiality 1"
+  signal_sketch: "manual: one event per deal; +1 to a listed owner on approval sized by public $/market_cap; no automated series"
+  pipeline_fit: "gov_budget_lines(level='municipal', program='stadium', ...) one row per approval — ledger only"
+  ladder_fit: "L3 when a listed owner (BATRA/MSGS/MSGE/SPHR/LYV) appears in a Legistar stadium/arena item"
+  scores: {lead: 4, uniqueness: 3, materiality: 1, cleanliness: 2, build_cost: 1}
+  composite: 19
+  tier: P2
+  validation: "too few events for a study (single-digit listed-owner deals per decade); case list only"
+  verified: "no: no single endpoint; the underlying Legistar feed is verified, EMMA is not (2026-09-11)"
+  caveats: "headline events (crowded); beneficiaries are mostly private owners; contractors private/foreign; convention-center deals rarely touch any listed name beyond ACM/J program management"

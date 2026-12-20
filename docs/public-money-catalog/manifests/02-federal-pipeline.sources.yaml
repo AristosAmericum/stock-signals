@@ -1,0 +1,332 @@
+# Chapter 02 — Federal procurement pipeline (the forward calendar of awards)
+# Derived-signal records built on the USAspending / SAM.gov infra documented in
+# 00-cross-cutting.md (mapping chain, materiality, fiscal calendars, keys).
+# composite = 2*lead + 2*uniqueness + 2*materiality + cleanliness + build_cost (max 40)
+# tier: P0 >=30, P1 20-29, P2 <20. Unverified sources are capped at P1.
+# Sorted P0 -> P1 -> P2. All endpoints probed 2026-09-11 (curl/WebFetch; no accounts created).
+# Market caps below are the KB's securities.market_cap (data/reference.sqlite) as of 2026-06-19.
+
+- id: usaspending_recompete_calendar
+  name: FPDS/USAspending-derived recompete calendar (period-of-performance end dates + option years for listed incumbents)
+  provider: USAspending.gov (FPDS-NG feed), Treasury/GSA
+  endpoint: "POST https://api.usaspending.gov/api/v2/search/spending_by_award/ (fields 'Period of Performance Current End Date','End Date'=potential end incl. options) ; bulk: POST https://api.usaspending.gov/api/v2/bulk_download/list_monthly_files/ -> https://files.usaspending.gov/award_data_archive/FY2026_All_Contracts_Full_20260806.zip (columns period_of_performance_current_end_date, period_of_performance_potential_end_date, base_and_all_options_value)"
+  access: "free"  # anonymous POST; no key
+  cadence: "API nightly (FPDS reporting lag up to 30d after action); monthly full archive (~6th of month) + daily delta zips"
+  history: "FY2008+ via API (time_period floor 2007-10-01); FY2001+ via bulk archive"
+  measures: "per contract: PIID, recipient (name/UEI/parent), obligated $, base+all-options ceiling, PoP start / current end / potential end, NAICS/PSC, awarding sub-agency, extent competed"
+  mechanisms: [recompete_risk, pipeline]
+  levels: [federal]
+  lead_thesis: "A listed incumbent whose contract PoP ends in 6-18 months either re-wins (cash continuity), loses (revenue cliff), or gets bridged (delay). The end date is public 1-5 years early, so the window is knowable long before the RFP; combined with the forecast 'REC/recompete' rows (dhs_apfs, doe_osbp_forecast, nasa_acq_forecast) it dates the risk. TWO-SIDED: bearish incumbent into the decision, bullish a named challenger."
+  lead_time: "6-18 months (calendar); 0-90 days once a solicitation/forecast row names the recompete"
+  tickers: [WYY, DLHC, ORN, VVX, KBR, LDOS, SAIC, CACI]
+  mapping: "recipient_name / recipient_uei / parent recipient -> resolve (ch00 mapping chain); parent_recipient_name for subsidiaries (e.g. 'WIDEPOINT INTEGRATED SOLUTIONS CORP' -> WYY, 'DLH SOLUTIONS INC' -> DLHC, 'ORION MARINE CONSTRUCTION, INC.' -> ORN)"
+  materiality_basis: "WYY: DHS CWMS task order 70CTD021FR0000053 $102.7M obligated, PoP ends 2026-09-13, + USCG CWMS 70Z04422FUCPL0001 $96.6M ends 2026-10-31, vs KB cap $131M -> 0.78 and 0.74 of cap each. DLHC: VA CMOP bridge 36C77023F0041 $107.9M vs cap $80M -> 1.35 (the 2023 CMOP recompete loss is the cautionary two-sided case). ORN: USACE W912HY26CA008 $86.3M vs cap $643M -> 0.13. Crowded contrast LMT: F-35 LRIP-15 mod N0001920C0009 $30.1B vs cap $117.8B looks like 0.26 but is multi-year and fully telegraphed; a typical daily LMT line ($17.4M on 2026-09-10) is 0.00015."
+  signal_sketch: "for each mapped ticker: sum obligated $ of contracts with potential_end in [T+6mo, T+18mo] / market_cap = exposure e; emit -1*min(1, e/0.25) as a decaying recompete_risk dummy that starts 180d before potential_end, magnitude x1.5 if a forecast row is flagged 'REC'/'Recompete'; flip sign to +1*e on an award notice re-win (sam_opportunities_bulk) or a named challenger"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency, notice_id=PIID, stage='pop_end', title, naics, est_value=base_and_all_options_value, est_award_date=potential_end, incumbent_ticker, published_at=action_date, url) ; derived signal -> security_sentiment(source='recompete_calendar')"
+  ladder_fit: "data_landed L3: 'Recompete window: {ticker} {piid} ({sub_agency}) ${obligated}M ends {potential_end} = {pct}% of cap' when pct >= 5; L2 when 1 <= pct < 5; none below 1%"
+  scores: {lead: 5, uniqueness: 4, materiality: 4, cleanliness: 3, build_cost: 4}
+  composite: 33
+  tier: P0
+  validation: "recompete design (spec §9): incumbent CAR from potential_end -90d to +30d vs matched controls (same NAICS-2 sector, cap decile, no expiring contract), split by re-win (award notice / new PIID to same UEI within 120d of end) vs loss vs bridge; bucket by exposure e (>25%, 5-25%, 1-5%); pre-register that the loss bucket's CAR is negative and the re-win bucket >= 0. Sample: KB gov_contracts has 10.9k award rows to seed the incumbent table."
+  verified: "yes 2026-09-11"  # spending_by_award returned PoP end dates for WYY/DLHC/ORN/GLDD/LUNR; list_monthly_files returned the 2026-08-06 full + delta zips
+  caveats: "PoP end is NOT a filterable/sortable field on spending_by_award (sort list excludes it) -> pull per recipient (API) or scan the monthly archive (multi-GB zip); time_period floor 2007-10-01; FPDS lag up to 30d; ceilings (base_and_all_options) overstate cash (see idiq_ceiling_headroom: BBAI GFIM '$165M' headline vs $3.9M obligated on W519TC24C0040); recipient names messy (ch00); GLDD (Great Lakes Dredge & Dock) is MISSING from KB securities although it is a top USACE recipient ($219M Sabine-Neches W912HY24C0016) -> universe gap"
+
+- id: dhs_apfs
+  name: DHS Acquisition Planning Forecast System (APFS) — public JSON API
+  provider: U.S. Department of Homeland Security, Office of the Chief Procurement Officer
+  endpoint: "https://apfs-cloud.dhs.gov/api/forecast/ (full dump, ~2.3MB JSON, 923 records on 2026-09-11) ; UI https://apfs-cloud.dhs.gov/"
+  access: "free"  # no key, no login; plain GET
+  cadence: "continuous (records carry publish_date / previous_publish_date / last_updated_date); components refresh mostly Q3-Q4 of the fiscal year"
+  history: "current + next FY only (rolling); no archive -> snapshot daily to build history"
+  measures: "per requirement: apfs_number, organization (CBP/ICE/USCG/TSA/FEMA/CISA/USCIS/USSS...), requirements_title + text, naics, dollar_range (9 bands to 'Over $100M'), contract_vehicle, contract_type, competitive ('New Requirement' / recompete), contract_status (NEW 650 / REC 266 / NLR 7), small_business_set_aside, contractor (INCUMBENT, 266/923 rows), contract_number, anticipated_award_date, award_quarter, estimated_solicitation_release_date, estimated PoP start/end, place of performance"
+  mechanisms: [pipeline, recompete_risk]
+  levels: [federal]
+  lead_thesis: "A DHS row names the incumbent and its contract number, the dollar band, and the anticipated solicitation and award dates months ahead: for a small listed incumbent an 'Over $100M' REC row is a dated two-sided event (re-win = continuity, loss = cliff); a NEW row in a niche NAICS is a pipeline event for the dominant listed supplier."
+  lead_time: "3-12 months (publish_date -> anticipated_award_date); solicitation date typically 1-4 months before award"
+  tickers: [LDOS, SAIC, CACI, GD, BAH, LMT, WYY, TLS]
+  mapping: "contractor (free text) -> resolve (ch00); contract_number -> USAspending PIID -> recipient UEI/parent when the name is a subsidiary or JV; NAICS -> sector pure-plays for NEW rows without a contractor"
+  materiality_basis: "Named incumbents on 2026-09-11 skew to primes: Leidos on two 'Over $100M' recompetes (CBP Cyber Security Operations Support F2025070806 award 2026-09-23; CISA COSS F2026074811 award 2027-01-02) vs LDOS cap $13.5B -> <=0.01 each (crowded, immaterial); CACI ICE Tactical Comms F2026073997 'Over $100M' vs $10.3B -> ~0.01; GDIT TSA SST / USCIS CCT1 'Over $100M' vs GD $94.6B -> 0.001. Material cases come from the small-cap tail: WidePoint's DHS/USCG CWMS orders ($103M/$97M vs $131M cap) are exactly the class of row APFS dates. Score of 3 reflects that most named incumbents are primes but the band+incumbent fields make small-cap hits unambiguous."
+  signal_sketch: "on each new/changed row with a mapped incumbent: est_value = band midpoint (Over $100M -> $150M floor); e = est_value / market_cap; REC rows -> recompete_risk dummy -1*min(1,e/0.25) from publish_date, decaying to anticipated_award_date; NEW rows -> +1*min(1,e/0.1) for the dominant listed supplier of that NAICS (pipeline); resolve on award notice (sam_opportunities_bulk)"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency='DHS/'+organization, notice_id=apfs_number, stage=contract_status, title, naics, est_value=band midpoint, est_award_date=anticipated_award_date, incumbent_ticker, published_at=publish_date, url)"
+  ladder_fit: "data_landed L2: 'DHS APFS {apfs_number}: {title} [{dollar_range}] incumbent {contractor}->{ticker}, sol {sol_date}, award {award_date}' for every row with a mapped ticker; L3 when dollar_range is 'Over $100M' and the ticker's cap < $5B"
+  scores: {lead: 5, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 5}
+  composite: 33
+  tier: P0
+  validation: "event study CAR(-5,+20) around publish_date (and around each change of anticipated_award_date) for mapped incumbents vs matched controls (same sector, cap decile, no DHS exposure), split REC vs NEW and by e bucket; secondary: does an 'Over $100M' REC row for a sub-$5B incumbent predict abnormal volatility into anticipated_award_date? Bar: momentum 12-1."
+  verified: "yes 2026-09-11"  # GET returned 923 records; sample: F2026074190 CBP Sierra Partner checkpoint $50-100M award 2026-09-25; F2025070806 Leidos CBP CSOS recompete Over $100M
+  caveats: "dollar_range is a band, not a number; no historical archive (snapshot daily); contractor is free text (JVs, 'HID Global and General Dynamics (GDIT)'); anticipated dates slip routinely (previous_publish_date helps detect); DHS-only (7% of federal contract $); undocumented API (could change without notice); the crowd (GovWin/Deltek) already indexes it -> uniqueness 4 not 5"
+
+- id: nasa_acq_forecast
+  name: NASA Agency Acquisition Forecast (consolidated xlsx)
+  provider: NASA Office of Procurement / Office of Small Business Programs
+  endpoint: "https://www.hq.nasa.gov/office/procurement/forecast/Agencyforecast.xlsx (94KB, ~300 rows) ; landing https://www.hq.nasa.gov/office/procurement/forecast/NAF.html"
+  access: "free"  # direct download, no key
+  cadence: "annual forecast + quarterly updates (NFS 1807.72); file overwritten in place -> snapshot on change"
+  history: "current file only; no archive"
+  measures: "per requirement: Buying Office (center), Acquisition Status (New/Revised/Awarded/Withdrawn), Title, NAICS, PSC, Anticipated FY + Qtr of Award, Value band ($250K-$1M ... $250M-$500M), Socio-economic preference, Competition, FY/Qtr of solicitation release, Period of Performance, Type of Requirement, synopsis, INCUMBENT CONTRACTOR, INCUMBENT CONTRACT #, Awarded Contractor Name, Awarded Contract #, Award Date"
+  mechanisms: [pipeline, recompete_risk]
+  levels: [federal]
+  lead_thesis: "NASA is the buyer where listed small/mid caps (LUNR, RDW, SPIR, FLY, RKLB, KBR, J) carry material single-award exposure; the forecast names the incumbent and the award quarter, and later flips Acquisition Status to Awarded with the winner -> a dated pipeline + recompete calendar for the space pure-plays"
+  lead_time: "2-4 quarters (sol release quarter -> award quarter)"
+  tickers: [LUNR, RDW, SPIR, FLY, RKLB, KBR, J, LDOS]
+  mapping: "Incumbent Contractor / Awarded Contractor Name -> resolve (ch00); Incumbent Contract # -> USAspending PIID for parent lookup"
+  materiality_basis: "CLPS task orders to Intuitive Machines: 80JSC024F0079 $88.0M, 80JSC019F0165 $116.9M vs LUNR cap $4.96B -> 0.018-0.024 (was >0.10 at the 2024 cap); a '$50M-$100M' band row for Spire ($752M cap) or Redwire ($3.4B) is 0.07-0.13 / 0.015-0.03. Materiality 3: material for the sub-$1B space names, marginal for LUNR at today's cap."
+  signal_sketch: "diff the xlsx on each fetch; new/changed rows with a mapped incumbent -> e = band midpoint / market_cap; recompete rows (Incumbent Contractor non-empty) -> -1*min(1,e/0.25) dummy from file date to award quarter end; Awarded rows -> +1*min(1,e/0.1) for the winner on Award Date (award mechanism, usually already public); withdrawn -> cancel"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency='NASA/'+buying_office, notice_id=ID, stage=acquisition_status, title, naics, est_value=band midpoint, est_award_date=FY/Qtr end, incumbent_ticker, published_at=file mtime, url)"
+  ladder_fit: "data_landed L2: 'NASA forecast {id}: {title} [{value band}] incumbent {name}->{ticker} award FY{fy} Q{q}' for mapped rows; L3 when band >= $50M and cap < $5B"
+  scores: {lead: 5, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 4}
+  composite: 32
+  tier: P0
+  validation: "event study CAR(-5,+20) around each xlsx revision date (Last-Modified) for mapped incumbents vs matched controls (space/defense small caps without a row); recompete design for rows with Incumbent Contractor: CAR -90d/+30d around award-quarter end split by re-win (Awarded Contractor == incumbent)"
+  verified: "yes 2026-09-11"  # HTTP 200 xlsx; sharedStrings show the column set incl. 'Incumbent Contractor', 'Incumbent Contract #', 'Value' bands; ~307 rows
+  caveats: "xlsx not API (parse with openpyxl; pandas not in the venv); no archive -> must snapshot; value is a band; award quarter not a date; NASA-wide but ~$20B/yr so few 'Over $100M' rows; many rows are lab/library/facility buys with private incumbents"
+
+- id: doe_osbp_forecast
+  name: DOE Office of Small Business Programs Acquisition Forecast (public CSV + README)
+  provider: U.S. Department of Energy, OSBP
+  endpoint: "https://www.energy.gov/osbp/acquisition-forecast -> https://www.energy.gov/sites/default/files/2026-08/OSBP%20Acquisition%20Forecast%20Public%20Version%20for%20Web%202026-08-18.csv (823 rows) ; README https://www.energy.gov/sites/default/files/2026-08/DOE_OSBP_Acquisition_Forecast_README.txt"
+  access: "free"  # direct CSV; file path changes monthly (date in name) -> scrape the landing page for the current link
+  cadence: "monthly (file dated 2026-08-18 on 2026-09-11)"
+  history: "current file only; no archive"
+  measures: "per row: Performance End Date (month), NAICS + description, Program Office, CURRENT INCUMBENT, CURRENT CONTRACT NUMBER, Acquisition Description, Estimated Value Range (R1 $25K-$250K ... R6 $100M+; R6=41, R5=20, R4=27 rows), business-size selection, set-aside, Contract Type, place of performance state"
+  mechanisms: [recompete_risk, pipeline]
+  levels: [federal]
+  lead_thesis: "Every row is a current award with its end month, incumbent and value band -> a ready-made recompete calendar for DOE/NNSA/EM work. ~80% of DOE spend goes through M&O/cleanup primes (Amentum, BWXT, Fluor, Jacobs, Parsons, Honeywell, Bechtel-private) whose site contracts are material to AMTM/BWXT/FLR; the R6 rows date those recompetes 12-24 months out."
+  lead_time: "6-24 months (Performance End Date is 2026-10 .. 2028+; 105 rows end Dec-2026, 98 Sep-2027)"
+  tickers: [AMTM, BWXT, FLR, J, PSN, MMS, LEU]
+  mapping: "Current Incumbent -> resolve (ch00) with JV unpacking ('NEWPORT NEWS NUCLEAR BWXT-LOS ALAMOS' -> HII+BWXT; 'FPM-AECOM JV1' -> ACM); Current Contract Number -> USAspending PIID"
+  materiality_basis: "R6 ($100M+) rows on 2026-09-11 include Los Alamos Legacy Cleanup (N3B: HII/BWXT JV, ends Apr-2028), Hanford WTP (Bechtel, private), EM Technical Assistance (FPM-AECOM JV), PNNL M&O (Battelle, private); R5 Parsons Y-12 APM ($50-100M vs PSN $5.6B -> 0.01-0.02); Maximus ITSS2 ($50-100M vs MMS $2.9B -> 0.02-0.03). Most listed exposures are 1-3% of cap; the truly material M&O recompetes (Amentum's ~$1B/yr DOE sites vs $5.3B cap -> ~0.2) are contract-level, not always in the forecast. Materiality 2."
+  signal_sketch: "monthly diff; rows with mapped incumbent and band >= R4 -> recompete_risk dummy -1*min(1,e/0.25) starting 180d before Performance End Date (e = band midpoint / cap); new rows with no incumbent -> pipeline +1 for the NAICS-dominant listed name; resolve via sam_opportunities_bulk award notices"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency='DOE/'+program_office, notice_id=current_contract_number, stage='pop_end', title=acquisition_description, naics, est_value=band midpoint, est_award_date=performance_end_date, incumbent_ticker, published_at=file date, url)"
+  ladder_fit: "data_landed L2: 'DOE forecast: {description} [{band}] incumbent {name}->{ticker} ends {month}' for R4+ rows with a mapped ticker; L3 for R6 rows where ticker cap < $10B"
+  scores: {lead: 5, uniqueness: 4, materiality: 2, cleanliness: 3, build_cost: 5}
+  composite: 30
+  tier: P0
+  validation: "recompete design on Performance End Date for mapped incumbents (CAR -90d/+30d, split by re-win via USAspending new PIID to same parent); lead-lag: DOE forecast R6 count per incumbent vs next-4Q revenue surprise (XBRL companyfacts) for AMTM/BWXT/FLR; event study around monthly file release for rows that newly appear"
+  verified: "yes 2026-09-11"  # CSV HTTP 200, 823 rows, columns incl. Current Incumbent / Current Contract Number / Performance End Date / Estimated Value Range; README fetched
+  caveats: "value is a band (R1-R6); month-granularity end dates; many incumbents are JV LLCs or M&O subsidiaries (mapping); file name changes monthly (scrape landing page); README warns rows are not unique solicitations and may be cancelled; the giant M&O recompetes are handled by DOE HQ/field offices and may appear only as 'Management and Operating' rows or not at all"
+
+- id: sam_opportunities_bulk
+  name: SAM.gov Contract Opportunities — daily full CSV/XML extract + archived FY files (notice velocity by NAICS / incumbent; award notices)
+  provider: GSA / SAM.gov (successor to FedBizOpps)
+  endpoint: "https://sam.gov/api/prod/fileextractservices/v1/api/download/Contract%20Opportunities/datagov/ContractOpportunitiesFullCSV.csv?privacy=Public (303 -> presigned S3, 45-min URL) ; archives https://sam.gov/api/prod/fileextractservices/v1/api/download/Contract%20Opportunities/Archived%20Data/FY2019_archived_opportunities.csv?privacy=Public (FY2019..) ; catalog page https://sam.gov/data-services/Contract%20Opportunities/datagov?privacy=Public"
+  access: "free"  # no key, no login (the listdir API was flaky: 'Application has encountered some issues')
+  cadence: "daily full refresh of all ACTIVE notices; archived FY files for inactive notices (FedBizOpps history back to FY2019 here; older FBO archives are third-party)"
+  history: "active notices (~1 year) in the full file; FY2019+ archives; notices carry PostedDate + ArchiveDate"
+  measures: "per notice: NoticeId, Title, Sol#, Department/Sub-Tier/Office, PostedDate, Type + BaseType (Sources Sought / Presolicitation / Solicitation / Combined Synopsis / Award Notice / Special Notice / J&A), SetASide, ResponseDeadLine, NaicsCode, ClassificationCode (PSC), place of performance, Active, AwardNumber, AwardDate, Award$, Awardee, contacts, Link, Description"
+  mechanisms: [pipeline, award, recompete_risk]
+  levels: [federal]
+  lead_thesis: "The notice chain (sources sought -> presolicitation -> solicitation -> award) is the last public stage before cash. Two derived signals: (1) notice VELOCITY — count of sources-sought/presolicitations per NAICS (and per incumbent, via Sol# text / recompete language) vs trailing 12-mo baseline = demand pipeline for the dominant listed supplier; (2) AWARD NOTICES — Awardee + Award$ same day, incl. IDIQ task orders and sub-$7.5M awards that never hit DoD announcements. Command-level forecasts also arrive here as Special Notices (e.g. 'MARFORSOC Acquisition Forecast' 2026-09-10) — the only verified path to DoD component forecasts."
+  lead_time: "sources sought -> award: 3-9 months; solicitation -> award: 1-4 months; award notice: 0 days (drift only)"
+  tickers: [WYY, DLHC, ORN, TLS, VVX, KBR, AMRC, BBAI]
+  mapping: "Awardee (free text) -> resolve (ch00); Sol#/AwardNumber -> USAspending PIID; NaicsCode -> sector pure-plays for pre-award notices; incumbent for recompetes inferred from Description ('incumbent', 'follow-on', prior contract number) or from usaspending_recompete_calendar by Sol# match"
+  materiality_basis: "Award notices for small caps are the material events: WYY DHS CWMS $102.7M (0.78 of cap), ORN USACE $86.3M (0.13), DLHC VA CMOP $107.9M (1.35) all first surface as SAM award notices / USAspending rows. For a prime the same feed is noise (LDOS 'Over $100M' DHS rows -> 0.01). Materiality 3 because velocity (pre-award) is diffuse; award notices for small caps are 5."
+  signal_sketch: "velocity: per NAICS-6 weekly count of Sources Sought + Presolicitation notices -> z vs trailing 52 weeks -> +1*tanh(z/2) for the top listed supplier of that NAICS (share from gov_contracts); award: e = Award$ / cap for mapped Awardee -> +1*min(1, e/0.1) event dummy (decay 20d); recompete: solicitation whose Sol# maps to an incumbent's expiring PIID -> -1 recompete_risk until award"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency=sub_tier, notice_id=NoticeId, stage=Type, title, naics, est_value=Award$ (award notices only), est_award_date=ResponseDeadLine, incumbent_ticker, published_at=PostedDate, url=Link); award notices also -> gov_contracts(source='sam_award_notice')"
+  ladder_fit: "data_landed L2: 'SAM award notice: {awardee}->{ticker} ${award}M {title} ({sub_tier})' when e >= 2%; L3 when e >= 10%; velocity z >= 2 for a NAICS with a listed dominant supplier -> L2 'Sources-sought surge NAICS {naics}: {n} notices vs {baseline}'"
+  scores: {lead: 4, uniqueness: 4, materiality: 3, cleanliness: 3, build_cost: 4}
+  composite: 29
+  tier: P1
+  validation: "event study CAR(-5,+20) around PostedDate of award notices for mapped small-cap awardees (e >= 2%) vs matched controls; velocity: IC of NAICS-6 sources-sought z-score vs 60d forward return of the NAICS's dominant listed supplier; recompete: solicitation posting date for an incumbent's expiring PIID -> CAR to award. One point short of P0; a ch00 incumbent table (Sol# -> incumbent) lifts cleanliness to 4 -> 30."
+  verified: "yes 2026-09-11"  # 303 to S3 then real CSV rows (header + 'MARFORSOC Acquisition Forecast' special notice posted 2026-09-10, contact + link); FY2019 archive also redirects to S3
+  caveats: "full file is large (hundreds of MB; HEAD on the presigned URL is 403 — use GET); presigned URL expires in 45 min; only ACTIVE notices in the daily file (archived FY files for history); Award$ / Awardee populated only on award notices and often blank for IDIQ ceilings; Description is truncated in CSV (full text needs the notice page); listdir API flaky; sources-sought name no vendor -> velocity is a sector signal, not a ticker signal"
+
+- id: idiq_ceiling_headroom
+  name: IDIQ / GWAC ceiling vs obligated (remaining ceiling = latent cash) via USAspending IDV endpoints
+  provider: USAspending.gov (FPDS IDV records)
+  endpoint: "GET https://api.usaspending.gov/api/v2/idvs/amounts/{generated_unique_award_id}/ (child_award_base_and_all_options_value, child_award_total_obligation, child_award_total_outlay, child_award_count) ; GET https://api.usaspending.gov/api/v2/awards/CONT_IDV_{PIID}_{agency}/ ; POST https://api.usaspending.gov/api/v2/search/spending_by_award/ with award_type_codes [IDV_A..IDV_E] + keywords/recipient"
+  access: "free"  # anonymous
+  cadence: "nightly (FPDS lag <= 30d)"
+  history: "FY2008+ (IDV parents back to award date)"
+  measures: "per IDV (per holder, per vehicle): ceiling proxies (children base+all options), obligated, outlayed, order count, Last Date to Order; per program: Alliant 2 (GS00Q17GWD2xxx / 47QTCK18Dxxxx), OASIS+, SEWP V (NNG15SCxxB), NASA SOLUTIONS, CIO-SP, GSA MAS"
+  mechanisms: [pipeline, authorization]
+  levels: [federal]
+  lead_thesis: "Ceiling minus obligated on a holder's IDV is the maximum cash still orderable without a new competition; a fresh multi-award IDV seat for a small cap with a large ceiling is latent upside that headlines mis-price BOTH ways (ceiling touted as revenue; or seats ignored). Use as a feature (capacity) on other events, not a standalone trigger."
+  lead_time: "0-36 months (ceiling has no date; orders arrive over the ordering period)"
+  tickers: [LDOS, SAIC, CACI, BAH, WYY, TLS, BBAI, DLHC]
+  mapping: "IDV recipient name/UEI -> resolve (ch00); GWAC seat lists (GSA) -> holders"
+  materiality_basis: "Leidos Alliant 2 seat CONT_IDV_47QTCK18D0008_4732: 43 task orders, $3.85B base+all options vs $2.44B obligated -> $1.4B headroom = 0.10 of LDOS cap but spread over years; SEWP V NNG15SC03B (one holder): 1,408 orders, $1.40B ceiling vs $1.09B obligated. Cautionary: BigBear.ai GFIM 'up to $165M' (0.09 of BBAI cap) shows $3.9M obligated on W519TC24C0040 -> headline ceiling != cash."
+  signal_sketch: "per ticker: headroom = sum over held IDVs of (children base+all options - obligated) / cap, refreshed monthly; not signed on its own; multiply pipeline/recompete event magnitudes by (1 + min(1, headroom)) and flag 'ceiling-only' award headlines (obligated/ceiling < 10% at 90d) as -0.5 fades"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency, notice_id=IDV PIID, stage='idv_headroom', est_value=ceiling-obligated, est_award_date=last_date_to_order, incumbent_ticker, published_at=snapshot date) — one row per holder-IDV per month"
+  ladder_fit: "none as a trigger; L4 tool input (idv_headroom(piid)) for the ladder to size any award/forecast event; data_landed L2 only for a NEW IDV seat to a sub-$2B holder with ceiling >= 25% of cap"
+  scores: {lead: 3, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 5}
+  composite: 29
+  tier: P1
+  validation: "cross-sectional: 12-mo forward return of small-cap holders sorted by headroom/cap, controlling for momentum 12-1; event study around IDV award (seat) dates for sub-$2B holders vs controls; test the 'ceiling-only headline' fade: CAR(0,+60) for announcements where obligated/ceiling < 10% at 90d"
+  verified: "yes 2026-09-11"  # idvs/amounts returned real totals for CONT_IDV_47QTCK18D0008_4732 and CONT_IDV_NNG15SC03B_8000; awards/ returned the SEWP V GWAC record
+  caveats: "USAspending has no explicit vehicle-level ceiling field: 'child base+all options' is a proxy that only counts orders already placed (true program ceilings live in GSA/NASA program pages); keyword search for vehicle names is unreliable (ALLIANT 2 keyword returned junk; use PIID patterns or GSA holder lists); multiple-award IDVs split ceiling across holders; obligations != revenue timing"
+
+- id: acq_gateway_forecast
+  name: GSA gov-wide Forecast of Contracting Opportunities (Acquisition Gateway; hosts GSA, HHS, VA TAC and other agencies since 2025-10-01)
+  provider: GSA (Office of Small and Disadvantaged Business Utilization) on acquisitiongateway.gov
+  endpoint: "https://acquisitiongateway.gov/forecast (Angular SPA) ; backend named in the bundle: https://ag-backend-v3.prod.dxcore.dx.mcaas.fcs.gsa.gov (paths '/api/', 'api/v3.0/export') ; legacy https://forecast.gsa.gov (DNS retired)"
+  access: "free"  # public, no login per GSA; API undocumented
+  cadence: "continuous (agencies edit rows); FY26+ entries only here"
+  history: "current + next FY; no public archive"
+  measures: "per row: agency/organization, title, NAICS, place of performance, estimated award date, acquisition strategy (set-aside), contract type, award status, estimated value (band), and (per GSA's FCO field list) incumbent/existing contract for recompetes"
+  mechanisms: [pipeline, recompete_risk]
+  levels: [federal]
+  lead_thesis: "The gov-wide tool consolidates the forecasts that used to be per-agency (GSA, HHS, VA TAC, Treasury...), so one export covers the health-IT / civilian-IT buyers (VA, HHS, CMS) where MMS, CNDT, ICFI, DLHC, BAH, LDOS carry material contracts; same dated incumbent+award-date mechanism as dhs_apfs"
+  lead_time: "3-12 months"
+  tickers: [MMS, CNDT, ICFI, DLHC, BAH, LDOS, SAIC]
+  mapping: "incumbent / existing contract number -> resolve (ch00) / USAspending PIID; program keyword -> incumbent table for rows without a name"
+  materiality_basis: "Not measured on live rows (unverified). Comparable: VA CMOP ($108M bridge) vs DLHC $80M cap -> 1.35; HHS/CMS call-center and eligibility recompetes ($100M-$1B) vs MMS $2.9B / CNDT $216M -> 0.03-0.3 for MMS, >1 for CNDT."
+  signal_sketch: "as dhs_apfs: est_value band midpoint / cap; recompete rows -> -1 dummy to estimated award date; new rows -> +1 for the NAICS-dominant listed supplier"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency, notice_id=gateway id, stage=award_status, title, naics, est_value, est_award_date, incumbent_ticker, published_at, url)"
+  ladder_fit: "data_landed L2 for mapped rows with band >= $50M; L3 when cap < $5B and band >= $100M"
+  scores: {lead: 5, uniqueness: 3, materiality: 3, cleanliness: 3, build_cost: 2}
+  composite: 27
+  tier: P1
+  validation: "as dhs_apfs (event study around row publish/change dates; recompete design on estimated award date split by re-win)"
+  verified: "no: SPA only — the HTML shell loads (HTTP 200) but the backend host in the JS bundle (ag-backend-v3.prod.dxcore.dx.mcaas.fcs.gsa.gov) does not resolve from this network and the JSON/export route was not discovered; no browser available in this session (Playwright: Chrome not installed)"
+  caveats: "undocumented backend; export endpoint likely needs a browser session/CSRF; VA's own FCO (vendorportal.ecms.va.gov/evp/fco) is a search form with the report viewer behind a vendor-portal login; HHS's old osdbu.hhs.gov forecast is gone (404) and points here; treat as the P1 replacement for four agency records until the API is confirmed"
+
+- id: dod_component_forecasts
+  name: DoD component long-range acquisition forecasts (Army LRAF, Navy LRAE + NAVAIR/NAVSEA LRAF, Air Force/Space Force forecast, SOCOM/MARFORSOC special notices)
+  provider: Army OSBP; DON OSBP (SECNAV); DAF OSBP; USSOCOM
+  endpoint: "https://osbp.army.mil/Resources/Army-Long-Range-Acquisition-Forecasts ; https://www.secnav.navy.mil/smallbusiness/Pages/lrae.aspx ; https://www.navair.navy.mil/LRAF ; https://www.airforcesmallbiz.af.mil/Small-Business/Business-Opportunities/ ; command forecasts as SAM.gov Special Notices (e.g. 'MARFORSOC Acquisition Forecast', 'NAWCAD-PAX LRAF' notice e7dffb100dda42bda072acb2d886693a)"
+  access: "free"  # public pages / xlsx / pdf; .mil hosts block non-browser clients
+  cadence: "annual (FY) with irregular quarterly refreshes; SAM.gov special notices as posted"
+  history: "current FY file only (some commands keep prior-year pdfs)"
+  measures: "per command: requirement title, estimated value band, anticipated solicitation/award quarter, NAICS, set-aside, incumbent (sometimes), contract number (sometimes), POC"
+  mechanisms: [pipeline, recompete_risk]
+  levels: [federal]
+  lead_thesis: "DoD is 60%+ of federal contract $; the component forecasts are the only pre-solicitation view of Army/Navy/AF services and sustainment buys where sub-$5B names (VVX, KBR, VTSI, CTM, BKTI, OPXS, ATRO, MRCY, KTOS) are incumbents; they lead the J-book-to-award path by 2-4 quarters"
+  lead_time: "2-4 quarters"
+  tickers: [VVX, KBR, KTOS, MRCY, ATRO, VTSI, CTM, OPXS]
+  mapping: "incumbent text -> resolve (ch00); requirement title -> incumbent table (gov_contracts by sub-agency + NAICS)"
+  materiality_basis: "Not measured on live rows (unverified). Comparable from the award side: DoD 2026-09-10 announcements — Accenture Federal $480M JETMS vs ACN $78.8B -> 0.006 (crowded); Harper Construction $224M (private). V2X's LOGCAP/Army orders ($100M-$1B) vs VVX $2.7B -> 0.04-0.4."
+  signal_sketch: "as dhs_apfs per command file; SAM.gov special-notice forecasts parsed from Description text"
+  pipeline_fit: "NEW gov_pipeline(level='federal', agency='DoD/'+command, notice_id=file+row hash, stage, title, naics, est_value band midpoint, est_award_date quarter end, incumbent_ticker, published_at=file date, url)"
+  ladder_fit: "none until a loader exists; then data_landed L2 for mapped rows with band >= $50M"
+  scores: {lead: 5, uniqueness: 4, materiality: 3, cleanliness: 2, build_cost: 1}
+  composite: 27
+  tier: P1
+  validation: "as dhs_apfs; additionally lead-lag of forecast row count per incumbent vs next-4Q revenue surprise for sub-$5B DoD services names"
+  verified: "no: osbp.army.mil and army.mil/osbp fail DNS / 403 from this network; secnav LRAE page returns HTML (82KB) but the forecast links are rendered client-side (none in static HTML); navair.navy.mil/LRAF and airforcesmallbiz.af.mil return 403 to non-browser clients. The SAM.gov special-notice path IS verified (sam_opportunities_bulk row 2026-09-10)."
+  caveats: "scattered xlsx/pdf per command; formats differ; .mil bot-blocking; small-business orientation means many rows are set-asides irrelevant to listed names; values are bands; the SAM.gov special-notice channel is the practical ingestion route"
+
+- id: idiq_task_orders
+  name: Task/delivery orders under IDIQs (USAspending child awards; type C/A) — the awards that never make headlines
+  provider: USAspending.gov
+  endpoint: "POST https://api.usaspending.gov/api/v2/idvs/awards/ {award_id: generated_unique_award_id, type: 'child_awards'} ; POST https://api.usaspending.gov/api/v2/search/spending_by_award/ with award_type_codes ['C','A'] + recipient_search_text (delivery/task orders, BPA calls) + time_period date_type 'new_awards_only'"
+  access: "free"
+  cadence: "nightly; FPDS lag up to 30d after order date"
+  history: "FY2008+"
+  measures: "per order: PIID, parent IDV, funding agency, obligated $, PoP start/current end, description; per IDV: order count, totals"
+  mechanisms: [award, outlay]
+  levels: [federal]
+  lead_thesis: "Large task orders under GWACs (Alliant 2, SEWP, OASIS+, SOLUTIONS) are cash events that are invisible in press (no DoD announcement unless the ORDER is >= $7.5M and DoD; civilian agencies announce nothing); for a small-cap holder a $50M+ order can be 10%+ of cap and only shows up here or as a SAM.gov award notice"
+  lead_time: "0 to -30 days (trailing: FPDS lag) — confirmation/drift, not lead"
+  tickers: [LDOS, WYY, TLS, DLHC, BBAI, ICFI, MMS]
+  mapping: "recipient (order) -> resolve (ch00); parent IDV recipient for JV/subsidiary orders"
+  materiality_basis: "Leidos Alliant 2 children: DOJ ESA V $626.8M (2020-2027), DHS HEITSS $329.3M (2023-2030), Army $235.2M (2020-2026) vs LDOS $13.5B -> 0.02-0.05 each (mid); WYY's CWMS orders ($103M/$97M/$66M/$63M) vs $131M cap -> 0.5-0.8 each (extreme)"
+  signal_sketch: "new order rows (first seen) with mapped recipient: e = obligated / cap -> +1*min(1,e/0.1) event dummy on first-seen date (decay 20d); also feeds the recompete calendar's re-win detection"
+  pipeline_fit: "gov_contracts(ticker, date=action_date, amount, agency, source='usaspending_task_order') — existing table"
+  ladder_fit: "data_landed L2: 'Task order: {ticker} ${obligated}M under {parent_piid} ({agency}) {description}' when e >= 2%; L3 when e >= 10%"
+  scores: {lead: 2, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 5}
+  composite: 27
+  tier: P1
+  validation: "event study CAR(-1,+10) around first-seen date in USAspending for orders with e >= 2% to sub-$5B recipients vs controls; compare with CAR around the SAM.gov award-notice date to measure which channel the market reacts to (if either)"
+  verified: "yes 2026-09-11"  # idvs/awards child_awards returned 43 Leidos Alliant 2 orders with PoP dates and obligations
+  caveats: "trailing (FPDS lag); obligation != order ceiling; child_awards pagination; DoD orders >= $7.5M appear same-day in dod_contract_announcements first"
+
+- id: sam_opportunities_api
+  name: SAM.gov Get Opportunities Public API (v2) — programmatic notice search by NAICS / ptype / keyword
+  provider: GSA / SAM.gov (open.gsa.gov API program)
+  endpoint: "GET https://api.sam.gov/opportunities/v2/search?api_key=KEY&postedFrom=MM/dd/yyyy&postedTo=MM/dd/yyyy&ptype=r|p|o|k|a|s|u&ncode=NAICS&limit=1000&offset=0 ; docs https://open.gsa.gov/api/get-opportunities-public-api/"
+  access: "free-key:SAM.gov account API key (Account Details page; NOT an api.data.gov key — api_key=DEMO_KEY returns HTTP 404 with an empty body, as does no key)"
+  cadence: "real-time (notices as posted); max 1-year postedFrom/postedTo window per call"
+  history: "active + archived notices via search; deeper history via sam_opportunities_bulk archives"
+  measures: "per notice: noticeId, title, solicitationNumber, type/baseType, postedDate, naicsCode, classificationCode (PSC), setAside, responseDeadLine, award{amount, date, awardee{name, ueiSAM, location}}, pointOfContact, placeOfPerformance, description link"
+  mechanisms: [pipeline, award, recompete_risk]
+  levels: [federal]
+  lead_thesis: "Same content as the bulk file but queryable on demand by NAICS/keyword/incumbent contract number — the natural L4 research-ladder tool: given a ticker's NAICS set and expiring PIIDs, list sources-sought/solicitations that name its work"
+  lead_time: "as sam_opportunities_bulk"
+  tickers: [WYY, DLHC, ORN, TLS, VVX, KBR]
+  mapping: "award.awardee.ueiSAM -> USAspending recipient -> resolve (ch00): the UEI makes award notices the cleanest mapping in the chapter; pre-award notices map by NAICS/keyword only"
+  materiality_basis: "as sam_opportunities_bulk (WYY 0.78, ORN 0.13, DLHC 1.35 on award notices)"
+  signal_sketch: "as sam_opportunities_bulk; API used for incremental pulls (postedFrom = last run) and for ladder tool calls, not for the daily universe scan"
+  pipeline_fit: "NEW gov_pipeline (same rows as sam_opportunities_bulk); L4 tool reads only"
+  ladder_fit: "data_landed as sam_opportunities_bulk; PLUS proposed L4 tool sam_opportunities(query, naics, ptype, days) in src/research/ext_tools.py style (see chapter text)"
+  scores: {lead: 4, uniqueness: 3, materiality: 3, cleanliness: 3, build_cost: 3}
+  composite: 26
+  tier: P1
+  validation: "as sam_opportunities_bulk"
+  verified: "no: needs key — api_key=DEMO_KEY -> HTTP 404, content-length 0 (both /opportunities/v2 and /prod/opportunities/v2); no key -> 404; no SAM.gov account created per process rules"
+  caveats: "daily quota by role (third-party docs: ~10/day unregistered-public, 1,000/day non-federal registered, 10,000 federal) -> API is for incremental/ladder use, bulk file for scans; 1-year max window; description is a link not inline text; awardee UEI only on award notices; key tied to a SAM.gov user account (rotates)"
+
+- id: gao_bid_protests
+  name: GAO bid-protest docket + decisions (B-numbers; sustained = recompete_risk for the awardee, relief for the protester)
+  provider: U.S. Government Accountability Office, Procurement Law Control Group
+  endpoint: "https://www.gao.gov/legal/bid-protests/search?processed=1 (docket: filed in past 12 months, updated once a day) ; decisions https://www.gao.gov/legal/bid-protests/search (published decisions) ; https://www.gao.gov/products/b-XXXXXX.N"
+  access: "free"  # public HTML; Akamai returns 403 to curl/WebFetch (browser UA alone not enough) — needs a real browser or a reader proxy
+  cadence: "daily docket refresh; decisions within 100 days of filing (statutory)"
+  history: "docket: past 12 months; decisions: decades (searchable)"
+  measures: "per protest: B-number (+ .N supplements), protester, agency, solicitation/contract number, filed date, decision due date, status (Sustained / Denied / Dismissed / Withdrawn), outcome text ('We sustain the protest', 'deny in part and dismiss in part'), counsel"
+  mechanisms: [recompete_risk, award]
+  levels: [federal]
+  lead_thesis: "A filed protest freezes performance (CICA stay) and delays cash to the awardee; a SUSTAINED protest (~15% of merit decisions; 'effectiveness' ~50% incl. corrective action) re-opens the award — bearish the awardee, bullish the protester when either is a small listed name; the filing is public within a day, the decision within 100 days"
+  lead_time: "0-100 days (filing -> decision); stay begins at filing"
+  tickers: [WYY, TLS, DLHC, VVX, KBR, LDOS, SAIC, CACI, BAH]
+  mapping: "protester name -> resolve (ch00); awardee via solicitation number -> SAM.gov award notice / USAspending PIID -> recipient -> ticker"
+  materiality_basis: "Docket sample 2026-09-11 (via proxy): B-423829.2/.3/.5/.7, B-424214.3 with statuses Sustained/Denied/Dismissed. Materiality inherits the underlying award: a sustained protest on a $100M award to WYY (0.78 of cap) is existential; on a Leidos $100M award it is 0.007. Score 3 = award-dependent."
+  signal_sketch: "filing: -0.3*min(1, e/0.1) on the awardee (e = award $ / cap; stay), +0.2*e on a listed protester; decision: Sustained -> -1*min(1,e/0.1) awardee / +1 protester; Denied/Dismissed -> unwind to +0.3 awardee; decay 30d"
+  pipeline_fit: "security_sentiment(ticker, date, source='gao_protest', signed_value, detail=B-number+status+solicitation); joined to gov_pipeline rows by solicitation number"
+  ladder_fit: "data_landed L3: 'GAO protest {status}: B-{n} {protester} vs {agency} on {solicitation} — awardee {ticker} (${award}M, {pct}% of cap)' for Sustained decisions and for filings where awardee or protester is a sub-$5B listed name; L2 for other mapped filings"
+  scores: {lead: 3, uniqueness: 4, materiality: 3, cleanliness: 3, build_cost: 2}
+  composite: 25
+  tier: P1
+  validation: "event study CAR(-1,+10) around filing date and around decision date for mapped awardees (split Sustained vs Denied/Dismissed) and protesters vs matched controls; condition on e >= 2%; annual GAO bid-protest report gives base rates for the pre-registered prior"
+  verified: "yes 2026-09-11"  # docket page content (B-numbers, statuses, 'updated once a day', 'past 12 months') seen through a public reader proxy after direct curl/WebFetch returned 403; direct access needs a real browser session
+  caveats: "403 bot-block for non-browser clients (build_cost 2); docket only covers 12 months; GAO does not publish most dismissals (corrective action) -> outcome censoring; solicitation number -> awardee mapping needs a SAM/USAspending join; COFC protests are a separate docket (not covered)"
+
+- id: dod_contract_announcements
+  name: DoD (Department of War) daily contract announcements ($7.5M+, same-day 5pm ET) — award-confirmation feed
+  provider: U.S. Department of War (formerly Defense), Office of the Assistant to the Secretary for Public Affairs
+  endpoint: "RSS https://www.war.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=400&Site=945&max=10 (defense.gov URL 301s here) ; articles https://www.war.gov/News/Contracts/Contract/Article/{id}/contracts-for-{mon}-{d}-{yyyy}/ ; index https://www.war.gov/News/Contracts/"
+  access: "free"  # RSS works for curl; article/index HTML is 403 (Akamai) to non-browser clients -> browser UA session or reader proxy
+  cadence: "every business day ~17:00 ET (RSS pubDate 21:00 GMT) — after the close"
+  history: "articles online back to 2000s (defense.gov archive); RSS = latest only"
+  measures: "prose per award: vendor name + city, dollar amount (ceiling or obligation), contract type (FFP/CPFF/IDIQ/modification/task order), what for, place of performance, completion date, number of bids received / sole source, funds obligated at award, contracting activity, contract number (PIID)"
+  mechanisms: [award, outlay]
+  levels: [federal]
+  lead_thesis: "Post-close publication means the first tradable reaction is the next open: for small caps with material USACE/Army/Navy awards (ORN, GLDD-not-in-KB, VVX, KTOS, ATRO, OPXS, VTSI) there is overnight drift to capture; for primes it is noise. Its main role in this catalog is CONFIRMATION of forecast/recompete rows (the PIID closes the loop) and of ch06 outlays."
+  lead_time: "0 (overnight drift only)"
+  tickers: [ORN, VVX, KTOS, ATRO, OPXS, VTSI, LMT, GD, RTX, NOC, ACN]
+  mapping: "vendor name -> resolve (ch00) (names are canonical: 'Lockheed Martin Rotary and Mission Systems, Manassas, Virginia'); contract number -> USAspending PIID"
+  materiality_basis: "2026-09-10 issue (13 items): Ernst & Young $990M DFAS audit (private); Accenture Federal $480.4M Army JETMS vs ACN $78.8B -> 0.006; Harper Construction $223.6M (private); Manson Construction $22.8M USACE (private); Lockheed Martin RMS $17.4M vs $117.8B -> 0.00015 (crowded prime, immaterial). Material class: ORN's USACE $86.3M (0.13) and GLDD's $219M Sabine-Neches are announced here the same day."
+  signal_sketch: "parse each item -> (vendor, amount, obligated_now, agency, PIID, competed, completion); e = amount / cap -> +1*min(1, e/0.1) event dummy dated next trading day (decay 10d); 'modification'/'option exercise' x0.5; sole-source x1.2; tie to gov_pipeline row by PIID to close a recompete window (re-win -> flip sign)"
+  pipeline_fit: "gov_contracts(ticker, date, amount, agency, source='dod_announcement') — existing table; PIID join to gov_pipeline"
+  ladder_fit: "data_landed L2: 'DoD award: {vendor}->{ticker} ${amount}M {type} ({activity}) {pct}% of cap' when e >= 2%; L3 when e >= 10% or when the award closes a recompete window for a different incumbent (loss)"
+  scores: {lead: 2, uniqueness: 2, materiality: 3, cleanliness: 5, build_cost: 3}
+  composite: 22
+  tier: P1
+  validation: "event study CAR(+1,+5) (next-open entry) for sub-$5B vendors with e >= 2% vs matched controls; reconcile with Quiver gov_contracts (already in KB, scorer weight 0.5) to see whether the KB feed lags this by days (if so, this is the faster source for the same signal)"
+  verified: "yes 2026-09-11"  # RSS returned daily items (Contracts for Sept 10/9/8/4, 2026, pubDate 21:00 GMT); article body (13 awards, amounts, PIIDs, bids received) read through a public reader proxy after direct HTML returned 403
+  caveats: "prose parsing (regex per service section); ceiling vs obligated ambiguity in the text ('maximum value' vs 'obligated at time of award'); $7.5M floor drops most small-cap orders; civilian agencies have no equivalent feed (use SAM award notices); HTML 403 without a browser session; the defense.gov -> war.gov rename may change URLs again"
+
+- id: other_agency_forecasts
+  name: Other civilian agency procurement forecasts (VA FCO, State, Treasury, DOT, USDA, Education) — per-agency pages
+  provider: VA OSDBU; State A/OPE; Treasury OSDBU; DOT OSDBU; USDA OSDBU; ED
+  endpoint: "VA https://www.vendorportal.ecms.va.gov/evp/fco/EntireVA.aspx?Type=Complete (search form; ReportViewer behind vendor-portal login) ; State https://www.state.gov/procurement-forecast/ ; Treasury https://home.treasury.gov/policy-issues/small-business-programs/small-and-disadvantaged-business-utilization/forecast-of-contract-opportunities/fiscal-year-2026-forecast-of-contract-opportunities ; DOT https://www.transportation.gov/osdbu/procurement-assistance/summary-forecast ; USDA https://www.usda.gov/.../forecast-contract-opportunities ; ED https://www.ed.gov/about/doing-business-ed/forecast-of-ed-contract-opportunities"
+  access: "free"  # public pages; several 403 to non-browser clients; VA report viewer needs a login
+  cadence: "annual with ad-hoc updates (VA quarterly)"
+  history: "current FY"
+  measures: "per row (varies): title, estimated value band, anticipated award quarter, NAICS, set-aside, sometimes incumbent / existing contract number"
+  mechanisms: [pipeline, recompete_risk]
+  levels: [federal]
+  lead_thesis: "VA is the buyer that matters (health IT / pharmacy / staffing: DLHC, MMS, CNDT, ICFI, LDOS, BAH); the others are small. Since FY26 VA TAC and HHS post to acq_gateway_forecast, so this record is the residual."
+  lead_time: "2-4 quarters"
+  tickers: [DLHC, MMS, CNDT, ICFI]
+  mapping: "incumbent text -> resolve (ch00) where present; else title -> incumbent table"
+  materiality_basis: "VA CMOP pharmacy staffing: DLHC $107.9M bridge vs $80M cap -> 1.35 (the one civilian forecast row class that is existential for a listed name). Others: Treasury/State rows are mostly < $25M to private firms."
+  signal_sketch: "as dhs_apfs where a row names an incumbent; otherwise none"
+  pipeline_fit: "NEW gov_pipeline as above (stage from page)"
+  ladder_fit: "none until verified"
+  scores: {lead: 4, uniqueness: 2, materiality: 2, cleanliness: 2, build_cost: 1}
+  composite: 19
+  tier: P2
+  validation: "as dhs_apfs, VA rows only"
+  verified: "no: VA EntireVA page is a search form (no rows without a POST/session) and ReportViewer.aspx returns the vendor-portal login; state.gov returned an error page ('Exception: forbidden'); Treasury FY26 page returned HTML with no table/xlsx; DOT/USDA/HHS pages 403 to non-browser clients"
+  caveats: "heterogeneous pages; bot-blocking; VA's own tool is being superseded by the Acquisition Gateway; low expected yield beyond VA"

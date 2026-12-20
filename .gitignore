@@ -1,0 +1,43 @@
+# secrets
+.env
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# data + state
+data/cache/
+data/staging/
+data/*.sqlite
+data/autopull.lock
+# copy of the mini's live audit db (scripts/mini db-pull) — laptop dev only
+data/agent.mini.sqlite
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+logs/
+
+# node / web client build artifacts
+node_modules/
+client/dist/
+
+# Robinhood MCP OAuth client + tokens (bearer creds to the account)
+data/.rh_mcp/
+
+# emergency stop file
+KILL
+
+# macOS
+.DS_Store
+
+# Claude Code local scratch (worktrees, SDD ledger, settings)
+.claude/
+# conductor watcher runtime state (written by the daemon; per-machine)
+data/jetstream.cursor
+data/watch_dids.json
+
+# brainstorming visual companion sessions
+.superpowers/

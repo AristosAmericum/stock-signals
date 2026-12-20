@@ -1,0 +1,381 @@
+# Chapter 04 — State budgets + procurement
+# Free/public sources for the STATE money channel: budgets -> procurement pipeline -> award -> outlay.
+# composite = 2*lead + 2*uniqueness + 2*materiality + cleanliness + build_cost (max 40)
+# tier: P0 >=30, P1 20-29, P2 <20. Unverified sources are capped at P1.
+# Sorted P0 -> P2. Mapping chain, materiality formula and fiscal calendars: see 00-cross-cutting.md.
+# Verification date for every record: 2026-09-11 (curl / WebFetch; price moves from data/reference.sqlite security_prices).
+
+- id: medicaid_mco_reprocurement
+  name: State Medicaid managed-care re-procurements (RFP -> proposals -> notice of intent to award -> protest -> contract start)
+  provider: State Medicaid agencies (e.g. FL AHCA, TX HHSC, GA DCH/DOAS, KS KDHE/Dept of Administration, IL HFS, IN FSSA/IDOA, VA DMAS, NV DHCFP, MS DOM, MI MDHHS, TN TennCare); free aggregator = HMA Weekly Roundup RFP calendar
+  endpoint: "FL: https://ahca.myflorida.com/medicaid/statewide-medicaid-managed-care/new-smmc-procurement-rfi/smmc-and-prepaid-dental-procurement-updates.html ; TX: https://www.hhs.texas.gov/business/contracting-hhs/procurement-opportunities + https://apps.hhs.texas.gov/procurement-calendar/procurement-forecast.pdf (NOIA table) ; GA: https://dch.georgia.gov/announcement/2024-12-02/georgia-families-georgia-families-360o-care-management-organization-cmo ; KS: https://admin.ks.gov/offices/procurement-contracts/bidding--contracts/contracts/important-awardscontracts/kancare-award ; IL: https://hfs.illinois.gov/info/procurement.html ; IN: https://www.in.gov/idoa/procurement/current-business-opportunities/ (RFP 27-88343) ; TN: https://www.tn.gov/tenncare/information-statistics/upcoming-procurements.html ; aggregator (free, weekly): https://www.healthmanagement.com/insights/weekly-roundup-v2/ (RFP Calendar section) ; paid crowd view: https://hmais.healthmanagement.com/rfp-calendar/medicaid-managed-care-rfp-calendar/"
+  access: "free"  # agency pages + HMA weekly roundup are open; the HMAIS 50-state calendar is paid (reference only)
+  cadence: "event; ~4-8 state re-procurements per year; each has 4-6 dated stages spread over 12-30 months (RFP, proposals due, NOIA, protest decisions, notice of award, go-live)"
+  history: "agency pages keep the current cycle only (prior cycle PDFs often removed); trade press (Healthcare Dive, Fierce, Becker's) back to ~2012; HMA roundup archive back to 2013"
+  measures: "per state/program: RFP release date, proposals-due date, NOIA date + named awardees (legal entity -> parent), non-awarded incumbents, service areas/regions, covered lives, contract term, est. total/annual value (sometimes), protest filings + decisions, notice of award, go-live"
+  mechanisms: [recompete_risk, pipeline, award]
+  levels: [state]
+  lead_thesis: "A state's Medicaid MCO contract is the single largest revenue line a listed MCO can win or lose in one document. The RFP names the incumbents at risk 9-18 months before the NOIA; the NOIA names winners/losers 6-12 months before revenue moves; protests/cancellations re-open the outcome (MS: NOIA 2022-08-10 -> contracts signed 2024-08-12; TX: NOIA 2024-03-07 -> enjoined 2024-10-04, still not implemented 2026-09; RI: $15.5B award cancelled 2025-02-04). Two-sided: bearish the non-awarded incumbent, bullish the new entrant / retained incumbent."
+  lead_time: "RFP -> NOIA 6-13 months; NOIA -> go-live 6-14 months (FL: ITN 2023-04-11 -> NOIA 2024-04-12 -> go-live 2025-02-01; IL: RFP 2025-09-15 -> proposals 2025-11-13 -> NOIA 2026-06-08 -> start 2026-07-01/2027-01-01; IN: RFP 2026-08-27 -> proposals 2026-11-06 -> award target 2027-07 -> go-live 2029-01-01)"
+  tickers: [CNC, MOH, ELV, UNH, CVS, HUM]  # plus non-listed competitors that decide outcomes: CareSource, BCBS plans (HCSC, BCBSTX), AmeriHealth Caritas, Sentara, Kaiser, provider-owned plans. No listed small-cap MCO plays a meaningful role (AGL/ALHC/CLOV are Medicare-side).
+  mapping: "named in document: awardee legal entity -> parent via KFF plan/parent-firm table (medicaid_mco_incumbent_table) -> ticker; incumbents-at-risk at RFP time = current plans in that state from the same table"
+  materiality_basis: "(1) GA NOIA 2024-12-02: Molina named for ~$2B/yr new premium (company figure) vs MOH mkt cap ~$16.8B that day -> 12% (20% at the 2026-07 cap of $10.1B). (2) FL NOIA 2024-04-12: Centene's Florida Medicaid contract is >=10% of its $101.4B 2024 Medicaid premium (10-K) -> >=$10B/yr vs CNC cap ~$39B on 2024-04-15 -> >=26% of cap retained; measured CNC +2.8% d1, +6.9% (-1,+5) vs SPY -2.2%; loser MOH -4.2% d1 vs SPY -1.2%. (3) Molina's 2024 wins (TX STAR/CHIP + GA + WI) = '>$9B incremental annual premium' (company) vs MOH cap $17-23B in 2024 -> 40-55%. Losses are smaller: VA (140k lives, ~$0.9B/yr, ~4% of MOH cap) still moved MOH -2.0% d1 vs SPY +0.4%."
+  signal_sketch: "one row per (state, stage, parent): signed_value = +1 named awardee / -1 non-awarded incumbent / -0.5 incumbent named in a released RFP (recompete risk) / +0.5 incumbent whose challenger's protest is denied; magnitude scaled by est. annual premium at stake / parent market cap (clip [-1,1], floor 0.1); decay 20 trading days from NOIA, 60 from RFP release; cancellations flip sign of the prior NOIA row"
+  pipeline_fit: "NEW gov_pipeline(level='state', jurisdiction=state, agency=Medicaid agency, notice_id=solicitation no., stage in {rfi,rfp,proposals_due,noia,protest,noa,start,cancelled}, title, est_value, est_award_date, incumbent_ticker (one row per incumbent/awardee), published_at, url); signed per-ticker rows also -> security_sentiment(source='medicaid_mco_reprocurement')"
+  ladder_fit: "data_landed L3: '{state} Medicaid managed care {stage}: {awardees} in, {non-awarded incumbents} out; ~{lives} lives, est ${value}; go-live {date}' — L3 because parent mapping + materiality need KB reads; protest decisions and cancellations at L4 (court/DOAS documents)"
+  scores: {lead: 5, uniqueness: 3, materiality: 5, cleanliness: 5, build_cost: 2}
+  composite: 33
+  tier: P0
+  validation: "Event study on ~25 NOIA events 2022-2026 (VA 2024-02-29, TX 2024-03-07, MI 2024-04-08, FL 2024-04-12, KS 2024-05-14, GA 2024-12-02, NV 2025-03, AZ 2025, IL 2026-06-08, plus 2022-23 IA/NE/OK/NM/MS/CA): CAR(-1,+5) and (-5,+20) for losers vs winners vs matched controls (listed MCOs with no exposure in that state; health-insurer basket), using security_prices; split by est. annual premium / market cap buckets (<2%, 2-10%, >10%). Recompete leg per spec s9: incumbent CAR from RFP release to NOIA, split by re-won vs lost. Pre-registered pass: mean loser CAR(-1,+5) < -2% AND winner > +2% for the >10% bucket; bar = momentum 12-1. Contamination controls: drop events within 3 days of earnings, CMS rate notices, or sector shocks (2024-12 UNH/PBM sell-off; 2024-04-16 UNH earnings)."
+  verified: "yes 2026-09-11 (AHCA page: ITN 2023-04-11 / NOIA 2024-04-12; dch.georgia.gov NOIA page 2024-12-02; admin.ks.gov KanCare award + Aetna/CareSource protest PDFs; HHSC forecast NOIA table HHS0011152 dated 3/7/2024 with awardees by service area; IN IDOA listing of RFP 27-88343; HMA roundup 2026-09-02 RFP-calendar rows (IL foster care summer 2026, MO proposals due 2026, OR RFP fall 2027, NC RFP 2028, CA RFP 2029, IN go-live 2029-01-01))"
+  caveats: "no single free machine-readable calendar (HMAIS is paid; the free weekly roundup is HTML prose + a small table); 50 agency sites with different layouts, PDFs, ZIPs; NOIA != revenue (protests/courts/cancellations: MS 2 years, TX 2.5+ years, RI cancelled twice, GA still in protest 21 months after NOIA); event windows are contaminated by sector news (Dec-2024 PBM/UNH shock, CMS rate notices, earnings); est. values are often total-contract-term and must be annualized; state rev / parent cap needs plan-level premium which parents disclose only for >=10% states"
+
+- id: tx_hhsc_procurement_forecast
+  name: Texas HHSC Procurement Forecast (major procurements >= $5M, notices of intent to award, delayed procurements)
+  provider: Texas Health and Human Services Commission, Procurement and Contracting Services
+  endpoint: "https://apps.hhs.texas.gov/procurement-calendar/procurement-forecast.pdf ; hub: https://www.hhs.texas.gov/business/contracting-hhs/procurement-opportunities ; solicitations: https://www.txsmartbuy.gov/esbd ; awards: https://contracts.hhs.texas.gov/"
+  access: "free"  # PDF slide deck; hhs.texas.gov blocks plain curl user-agents (403) but serves browsers/WebFetch
+  cadence: "updated roughly monthly (deck 'Last Updated 9/10/2026'; scope rule effective 2025-10-10)"
+  history: "current deck only; prior versions not archived on site (use Wayback)"
+  measures: "per planned solicitation: agency, requisition name + description, delivery method (RFP/RFO/RFQ/RFA), solicitation number, estimated posting month; NOIA table (solicitation, NOIA date, tentative awardees by service area); delayed-procurement list; grants >= $20M"
+  mechanisms: [pipeline, recompete_risk]
+  levels: [state]
+  lead_thesis: "Names the next 3-9 months of $5M+ Texas HHS solicitations before they hit ESBD, including the re-procurement of incumbent-held mega-contracts: TMMIS claims administration (RFP HHS0017390, est. Jan 2027; incumbent Accenture/TMHP after Conduent's 2023 award was terminated for convenience), Eligibility Support Services (ESS; Maximus incumbent since 2011), NOSS network ops (RFO HHS0017740, Mar 2027), DSHS PBM (RFP HHS0017240, Nov 2026). A named incumbent + a posting month = a dated recompete-risk event; the NOIA table is the award event."
+  lead_time: "3-9 months to posting; posting -> NOIA 9-15 months"
+  tickers: [MMS, ACN, CNDT, MOH, CNC, ELV, UNH, CVS]
+  mapping: "program -> incumbent table (contracts.hhs.texas.gov + LBB contracts DB give current vendor per program); NOIA rows are named in document -> resolve"
+  materiality_basis: "ESS re-procurement: Maximus's 2011 TX ESS award was $315M/3 yrs (~$105M/yr); a 5-yr re-award ~ $500M+ TCV vs MMS cap $2.9B -> ~18% TCV (3-4%/yr). TMMIS: Conduent's 2023 CMdS award (terminated) sat against a CNDT cap now $0.2B -> any re-award > 25% of cap. NOIA table: STAR&CHIP HHS0011152 ($116B program) named MOH for 7 service areas."
+  signal_sketch: "diff each new deck vs prior: new/updated row with a known incumbent -> -0.3 incumbent (recompete risk) at posting month minus 90d, decaying to 0 at NOIA; NOIA row -> +1 named awardee / -1 displaced incumbent scaled by est. annual value / cap"
+  pipeline_fit: "gov_pipeline(level='state', jurisdiction='TX', agency='HHSC', notice_id=solicitation no., stage='forecast'|'noia', est_award_date=posting month, incumbent_ticker)"
+  ladder_fit: "data_landed L2: 'TX HHSC forecast: {requisition} ({method} {number}) est. posting {month}; incumbent {vendor}' ; NOIA rows at L3 with the MCO template above"
+  scores: {lead: 5, uniqueness: 4, materiality: 3, cleanliness: 3, build_cost: 2}
+  composite: 29
+  tier: P1
+  validation: "For each forecast row with a listed incumbent (2023-2026 decks via Wayback), incumbent CAR from first appearance to NOIA, split by re-won vs lost; compare against MMS/CNDT/ACN unconditional drift; N small (~10-15) -> treat as a pilot for the multi-state IT record"
+  verified: "yes 2026-09-11 (PDF fetched 387 KB; text extracted: 'Last Updated 9/10/2026'; rows incl. TMMIS RFP HHS0017390 Jan 2027, ESS, NOSS RFO HHS0017740 Mar 2027, DSHS PBM RFP HHS0017240 Nov 2026, NOIA table HHS0011152 3/7/2024)"
+  caveats: "PDF slides (no table export); posting months slip; no estimated $ values on most rows (threshold only); needs an incumbent table to be useful; one state only — the exemplar for the multi-state record state_medicaid_it_mes_rfps"
+
+- id: state_medicaid_it_mes_rfps
+  name: State IT-modernization RFPs — Medicaid Enterprise Systems (MMIS/MES modules, fiscal agent, eligibility, enrollment broker), unemployment insurance, child support, ERP/courts
+  provider: State Medicaid / labor / HHS agencies; federal link hub = CMS 'State Medicaid IT Procurement Opportunities'
+  endpoint: "https://www.medicaid.gov/medicaid/data-systems/it-procurement-opportunities (table of every state's procurement portal + filter instructions; no feed) ; exemplar: tx_hhsc_procurement_forecast ; vendor PRs: https://investor.maximus.com/news-events/press-releases/rss (RSS), https://investor.conduent.com/news-releases , https://www.tylertech.com/news ; DOL UI modernization: https://www.dol.gov/agencies/eta/ui-modernization"
+  access: "free"
+  cadence: "event; ~15-30 material state IT awards/yr across MMS/CNDT/TYL/ACN/GIB/Deloitte/Gainwell/Optum"
+  history: "agency portals keep 1-3 years; vendor PR archives 10+ years"
+  measures: "RFP release, proposals due, award/NOIA, protest; contract term (base + options), TCV when disclosed, scope (modules), incumbent"
+  mechanisms: [pipeline, recompete_risk, award]
+  levels: [state]
+  lead_thesis: "MES/UI/child-support systems are 8-14 year sole-vendor relationships (Conduent-Virginia since 2001; VA DMAS re-award 2026-08-06 = 2-yr DDI + 6-yr base + six 1-yr options). The RFP for a module names the incumbent at risk a year before award; the award is material for the two small caps (MMS $2.9B, CNDT $0.2B) and noise for ACN/GIB/TYL."
+  lead_time: "RFP -> award 9-18 months; award -> revenue 12-24 months (DDI phase)"
+  tickers: [MMS, CNDT, TYL, ACN, GIB]  # Gainwell, Deloitte, Optum(UNH-immaterial), Sagitec private/unmapped
+  mapping: "program -> incumbent table (state contract registers list current vendor); award notices are named in document -> resolve"
+  materiality_basis: "Maximus PA DHS enrollment-broker re-award 2024-08-28: $263M/5 yrs vs MMS cap ~$5.4B then -> 4.9% TCV (~1%/yr). Conduent VA DMAS MES + fiscal agent 2026-08-06: value undisclosed, up to 14 yrs, vs CNDT cap $0.2B -> almost certainly >25% of cap. Tyler: typical state ERP/courts award $20-80M vs $11.8B cap -> <1%."
+  signal_sketch: "award row: +1 winner scaled by TCV/(term*cap); RFP row naming an incumbent: -0.3 incumbent decaying to award; protest sustained: reverse"
+  pipeline_fit: "gov_pipeline (stage rfp/award/protest, incumbent_ticker) + security_sentiment signed rows"
+  ladder_fit: "data_landed L2 for RFP/award rows where TCV/cap >= 2% ('{state} {agency} {system} {stage}: {vendor}; ${TCV}/{term}; incumbent {vendor}'); L4 when value undisclosed (EDGAR 8-K/10-Q search for the state name)"
+  scores: {lead: 4, uniqueness: 4, materiality: 3, cleanliness: 3, build_cost: 2}
+  composite: 27
+  tier: P1
+  validation: "CAR(-1,+5)/(-5,+20) for MMS and CNDT around state award PR dates 2019-2026 (N~40) split by TCV/cap; recompete leg: incumbent CAR from RFP release to award for MES modules (TX TMMIS 2023, VA 2026)"
+  verified: "yes 2026-09-11 (medicaid.gov hub page structure via WebFetch; HHSC forecast rows; Conduent VA PR 2026-08-06 term details; Maximus PA PR 2024-08-28 $263M/5yr)"
+  caveats: "50 portals, half login-gated for documents; TCV often undisclosed at award (CNDT VA); Gainwell/Deloitte/Sagitec private so many awards map to no ticker; CMS hub is links only; protests and terminations for convenience (TX-Conduent 2024) reverse awards"
+
+- id: state_contract_registers
+  name: State contract registers (awarded contracts with vendor, value, start/END date)
+  provider: TX LBB Contracts Database + data.texas.gov; CA SCPRS (Cal eProcure); NY OSC Open Book + data.ny.gov (ABO procurement reports); OH Ohio Checkbook; FL FACTS (CFO); WA fiscal.wa.gov -> data.wa.gov; TX Lottery contracts >$100k
+  endpoint: "TX: https://www.lbb.texas.gov/Contract_Reporting.aspx (search tool, form) ; https://data.texas.gov/resource/svjm-sdfz.json (TCEQ contracts+POs, SODA) ; https://data.texas.gov/resource/vipt-h4ye.json (DIR cooperative contracts, SODA) ; CA: https://caleprocure.ca.gov/pages/SCPRSSearch/scprs-search.aspx ; NY: https://wwe2.osc.state.ny.us/transparency/contracts/contractsearch.cfm ; https://data.ny.gov/resource/ehig-g5x3.json (Procurement Report for State Authorities, SODA) ; OH: https://checkbook.ohio.gov/ ; FL: https://facts.fldfs.com/Search/ContractSearch.aspx ; WA: https://data.wa.gov/resource/6fx9-ncas.json (Agency Contracts FY2025, SODA) ; TX Lottery: https://www.texaslottery.com/export/sites/lottery/About_Us/Doing_Business_with_TLC/Contracts_Over_$100x000/"
+  access: "free"  # SODA endpoints anonymous (app token optional, raises throttle); LBB/SCPRS/Open Book/FACTS/Checkbook are search forms
+  cadence: "TX LBB: agencies report within 30 days of award; SODA datasets daily-monthly; FACTS/Open Book near-real-time"
+  history: "TX LBB 2015+; NY Open Book 2012+; WA per-fiscal-year datasets; CA SCPRS 2013+ (Open FI$Cal bulk download stale since 2021 per site notice)"
+  measures: "vendor name, agency, contract no., description/NIGP, start date, END date, total value, amendments (TX flags >10% amendments)"
+  mechanisms: [award, recompete_risk]
+  levels: [state]
+  lead_thesis: "The award is coincident, but the END DATE is a free recompete calendar: every listed vendor's state contracts expiring in the next 6-18 months are recompete-risk events before any RFP appears. Amendment/extension rows (TX 10%-amendment memos) confirm or defer that risk."
+  lead_time: "award: 0 (trailing); end-date-derived recompete calendar: 6-18 months"
+  tickers: [MMS, CNDT, TYL, GIB, ACN, BRSL, CXW, GEO, CNC, MOH, ELV, UNH, CVS, HUM]
+  mapping: "vendor_name -> resolve (src/data/resolve.py; state vendor names are legal entities / DBAs: 'Brightstar Global Solution Corporation (f/k/a IGT Global Solutions Corp.)', 'Sunshine State Health Plan') -> parent per 00-cross-cutting.md"
+  materiality_basis: "Register rows are mostly small; materiality comes from aggregating a vendor's expiring contracts: e.g. Brightstar's Texas 'Lottery Operations and Services' contract (largest US FMC; historically ~$1B over an 8-yr term, ~$125M/yr ~ 6% of BRSL's $2.1B cap per year, ~50% over a term)"
+  signal_sketch: "monthly: sum(value of contracts ending in next 12 mo) / market cap per ticker -> -z (recompete risk) until a renewal/extension row appears (+ reversal); new-award rows -> +value/(term*cap)"
+  pipeline_fit: "gov_outlays-adjacent: NEW gov_contracts rows with source='state:<st>' (ticker, date=start, amount, agency, end_date) — extend gov_contracts with end_date or land in gov_pipeline stage='award'"
+  ladder_fit: "data_landed L2 only for rows where amount/cap >= 2% or end_date within 12 mo for a top-3 revenue state of the vendor"
+  scores: {lead: 3, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 3}
+  composite: 27
+  tier: P1
+  validation: "Recompete leg (spec s9): incumbent CAR from contract end_date -90d to +30d for state contracts >= 2% of cap, split by renewed vs re-bid vs lost; N from TX LBB + WA + NY 2016-2025"
+  verified: "yes 2026-09-11 (SODA rows: data.wa.gov 6fx9-ncas, data.texas.gov svjm-sdfz + vipt-h4ye, data.ny.gov ehig-g5x3; Texas Lottery contracts>$100k page lists Brightstar rows; LBB/SCPRS/Open Book/FACTS/Ohio Checkbook pages load but rows require form POST; Ohio Checkbook /Downloads route errors)"
+  caveats: "five different UIs + a handful of SODA datasets; TX LBB search tool is form-driven (no API found); CA Open FI$Cal bulk download notice says data excludes May 2021+; NY Contract Reporter ads need free registration; values are TCV not annual; MCO capitation contracts often show $0/'estimated' values"
+
+- id: state_enacted_budgets
+  name: "State enacted + governor's budgets (10-state sample: CA, TX, NY, FL, IL, PA, OH, GA, NC, MI) incl. Medicaid appropriation lines"
+  provider: State budget offices (CA DOF ebudget; TX LBB GAA; NY DOB via data.ny.gov; FL Transparency Florida; IL GOMB; PA Office of the Budget; OH OBM/LBO; GA OPB; NC OSBM; MI SBO)
+  endpoint: "NY (machine-readable): https://data.ny.gov/resource/ctxp-cw4g.json (Enacted Budget Appropriations non-capital 2026-27), https://data.ny.gov/resource/a9yt-44f6.json (Enacted Capital 2026-27), https://data.ny.gov/resource/psp9-qzgk.json (Executive 2026-27) ; IL (xlsx): https://budget.illinois.gov/ -> 'FY26 Final and FY27 Enacted Appropriations by Line Item.xlsx', 'Fiscal-Year-2027-Operating-Budget-Line-Item-Detail.xls' ; CA: https://ebudget.ca.gov/ (HTML/PDF) + actuals https://open.fiscal.ca.gov/ ; TX: https://www.lbb.texas.gov/ (GAA PDF) ; FL: https://www.transparencyflorida.gov/ (JS app, appropriations-bill view) ; PA: https://www.pa.gov/agencies/budget (PDF) ; OH: https://obm.ohio.gov/areas-of-interest/budget (PDF) ; GA: https://opb.georgia.gov/budget-information (PDF) ; NC: https://www.osbm.nc.gov/budget (PDF) ; MI: https://www.michigan.gov/budget (PDF)"
+  access: "free"
+  cadence: "annual/biennial: governor's budget Jan-Mar (NY Jan, CA Jan + May Revise), enactment before FY start (46 states Jul 1; NY Apr 1; TX Sep 1 biennial; MI Oct 1) — see 00-cross-cutting.md calendars"
+  history: "NY SODA back to FY2013-14; IL xlsx 2 FYs on page; others PDF archives 10+ yrs"
+  measures: "appropriation by agency/program/fund, prior-year amount, FTEs; capital appropriations by project"
+  mechanisms: [authorization]
+  levels: [state]
+  lead_thesis: "Program-line growth precedes the procurement that spends it by 6-18 months (Medicaid capitation rate/enrollment lines -> MCO premium; corrections per-diem lines -> CXW/GEO; IT modernization capital lines -> MES/UI RFPs). Budgets name programs, not vendors, so this only works through an incumbent table."
+  lead_time: "6-18 months"
+  tickers: []  # program -> incumbent: Medicaid lines -> in-state MCOs (kff table); corrections -> CXW/GEO where private beds are contracted; IT -> MMS/CNDT/TYL incumbents
+  mapping: "program -> incumbent table; sector -> pure-plays for aggregate lines (corrections, lottery)"
+  materiality_basis: "Medicaid is 20-35% of a state general fund; a 5% capitation rate change in FL (~$30B+ SMMC program) is ~$1.5B/yr across plans, ~$0.6B for Centene (>=$10B FL premium) -> ~2% of CNC cap; corrections lines: TN's proposed +$13M for CoreCivic (Nov 2025) vs CXW cap $2.9B -> 0.5%"
+  signal_sketch: "YoY % change of the mapped program line -> z-score vs the state's 5-yr line history -> per-incumbent value scaled by (line $ * incumbent share)/cap; positive = bullish incumbent"
+  pipeline_fit: "NEW gov_budget_lines(level='state', jurisdiction, fiscal_year, agency, program, line_id, amount, prior_amount, doc_url, published_at, incumbent_ticker)"
+  ladder_fit: "data_landed L2 for lines with |YoY| >= 10% and a mapped incumbent whose state exposure >= 5% of premium/revenue"
+  scores: {lead: 5, uniqueness: 4, materiality: 2, cleanliness: 1, build_cost: 2}
+  composite: 25
+  tier: P1
+  validation: "Lead-lag (spec s9): Medicaid appropriation YoY for FL/NY/TX/CA/GA vs next-4-quarter Medicaid premium surprise of the in-state incumbents (EDGAR companyfacts), by state-exposure bucket; secondary: enacted-budget publication-date CAR for exposed incumbents"
+  verified: "yes 2026-09-11 (data.ny.gov ctxp-cw4g / a9yt-44f6 / ppyw-7cnd rows fetched; IL FY27 line-item xlsx HEAD 200, 1.5 MB; CA/TX/FL/PA/OH/GA/NC/MI pages load, PDF-only or JS app)"
+  caveats: "2 of 10 sampled states are machine-readable (NY SODA, IL xlsx); CA/FL are JS apps; TX/PA/OH/GA/NC/MI are PDF; no common chart of accounts; supplemental bills and vetoes change lines post-enactment; Medicaid lines mix federal match"
+
+- id: medicaid_capitation_rate_lines
+  name: State Medicaid capitation rate updates (actuarial rate certifications / budget rate lines / CMS rate-development guide)
+  provider: State Medicaid agencies (rate certifications posted per program year), CMS (rate guide + approvals)
+  endpoint: "CMS guide: https://www.medicaid.gov/medicaid/managed-care/downloads/2025-2026-medicaid-rate-guide-082025.pdf ; state rate certs: per-agency PDFs (e.g. FL AHCA SMMC rate certification, TX HHSC rate-setting pages, OH ODM); budget lines via state_enacted_budgets"
+  access: "free"
+  cadence: "annual per state program year (most Jan 1 or Jul 1; TX Sep 1), plus mid-year amendments"
+  history: "PDF archives 5-10 yrs on most agency sites"
+  measures: "PMPM capitation rates by rate cell/region, YoY % change, risk-adjustment and directed-payment components"
+  mechanisms: [authorization]
+  levels: [state]
+  lead_thesis: "Rate adequacy is THE Medicaid margin driver 2024-2026 (CNC/MOH MLR 93%+, guidance cuts); a state's certified rate change is known months before it shows in the incumbents' MLR. Mapped through the incumbent table, a +5% FL rate is a dated, signed CNC/ELV/HUM event."
+  lead_time: "2-6 months before the program year; 1-2 quarters before reported MLR"
+  tickers: [CNC, MOH, ELV, UNH, CVS, HUM]
+  mapping: "program -> incumbent table (kff plan/parent enrollment gives each parent's share of the state's lives)"
+  materiality_basis: "FL: 5% rate change ~ $0.6B/yr for Centene (>=$10B FL premium) -> ~2% of cap; TX STAR/CHIP ($19B/yr program) 5% ~ $1B/yr across ~10 plans"
+  signal_sketch: "rate YoY% minus the parent's disclosed cost trend (~8-10% 2025) -> sign; magnitude = (state premium share * rate delta)/cap"
+  pipeline_fit: "gov_budget_lines (program='medicaid_capitation', line_id=program+region, amount=PMPM) + security_sentiment signed rows"
+  ladder_fit: "data_landed L3: '{state} certified {program} capitation +{x}% for {period}; incumbents {parents} ({share}% of lives)'"
+  scores: {lead: 4, uniqueness: 4, materiality: 3, cleanliness: 4, build_cost: 1}
+  composite: 27
+  tier: P1
+  validation: "Lead-lag: state-weighted certified rate change vs next-2-quarter Medicaid MLR surprise per parent (2022-2026); event CAR on rate-cert posting dates for the most exposed parent"
+  verified: "no: rate certifications not sampled this pass (CMS rate guide URL from search only; state cert PDFs not fetched)"
+  caveats: "PDF actuarial reports, inconsistent structure; rates are often posted after the program year starts; directed payments and risk corridors blur the headline rate; parents' state-level premium is undisclosed except >=10% states"
+
+- id: state_procurement_portals_rfp_feeds
+  name: State procurement portals / RFP feeds (CA Cal eProcure, TX ESBD, NY Contract Reporter, FL MFMP VBS, OH OhioBuys, PA eMarketplace, IL BidBuy, WA WEBS, GA GPR, IN IDOA)
+  provider: State central procurement offices (CA DGS, TX Comptroller, NY ESD/OGS, FL DMS, OH DAS, PA DGS, IL CMS, WA DES, GA DOAS, IN IDOA)
+  endpoint: "CA: https://caleprocure.ca.gov/pages/Events-BS3/event-search.aspx ; TX: https://www.txsmartbuy.gov/esbd (per-search CSV export; no RSS) ; NY: https://www.nyscr.ny.gov/ (free registration for ads) ; FL: https://vendor.myfloridamarketplace.com/search/bids (Angular app, undocumented JSON API) ; OH: https://ohiobuys.ohio.gov/page.aspx/en/rfp/request_browse_public ; PA: https://www.emarketplace.state.pa.us/Search.aspx ; IL: https://www.bidbuy.illinois.gov/bso/view/search/external/advancedSearchBid.xhtml ; WA: https://pr-webs-vendor.des.wa.gov/BidCalendar.aspx (public list; docs need registration) ; GA: https://ssl.doas.state.ga.us/gpr/ ; IN: https://www.in.gov/idoa/procurement/current-business-opportunities/"
+  access: "free"  # no portal exposes a documented API or RSS; TX ESBD has CSV export; NY/WA gate documents behind free vendor registration (do not register)
+  cadence: "daily postings; each portal 100-1000 open solicitations"
+  history: "open + recently closed only (30-180 days); no archives except via Wayback"
+  measures: "solicitation no., title, agency, NIGP/UNSPSC, release date, due date, method, sometimes est. value, pre-solicitation notices, addenda, awards"
+  mechanisms: [pipeline]
+  levels: [state]
+  lead_thesis: "The RFP is the first public, dated evidence that a budget line is becoming a contract; for categories with a known listed incumbent (Medicaid MCO, MES, lottery, private prisons, assessment) the posting starts the recompete clock."
+  lead_time: "RFP -> award 3-15 months"
+  tickers: []  # category-filtered rows map via the incumbent table; unfiltered feed is program-level noise
+  mapping: "program -> incumbent table; keyword/NIGP filter first (managed care, MMIS/MES, eligibility, lottery, correctional, assessment, PBM)"
+  materiality_basis: "unfiltered: <0.1% (median state solicitation is <$1M); filtered categories inherit the materiality of their records (MCO 12-26%+, MES 5-25%, lottery ~6%/yr)"
+  signal_sketch: "keyword-filtered new solicitation with mapped incumbent -> -0.3 incumbent at release, decaying to award; est. value where given / cap"
+  pipeline_fit: "gov_pipeline(level='state', stage='rfp', notice_id, title, naics/nigp, est_value, published_at, url, incumbent_ticker)"
+  ladder_fit: "data_landed L2 for filtered categories only ('{state} {portal}: {title} ({method} {number}) due {date}; incumbent {vendor}')"
+  scores: {lead: 4, uniqueness: 4, materiality: 2, cleanliness: 2, build_cost: 2}
+  composite: 24
+  tier: P1
+  validation: "Pilot on the MCO/MES/lottery categories: incumbent CAR(-5,+20) at RFP posting vs matched controls; portal coverage check = share of known 2024-2026 NOIA events whose RFP was captured by the filter"
+  verified: "yes 2026-09-11 (rows seen: WA WEBS BidCalendar public list dated 2026-09-11; IN IDOA event table incl. RFP 27-88343 and FSSA EQR RFP due 2026-09-17; PA eMarketplace agency filter; pages only: CA/TX/NY/FL/OH/IL/GA — JS apps or forms; FL API guesses returned the SPA shell)"
+  caveats: "ten scrapers, none stable (ASP.NET viewstate forms, Angular/JSF apps); no est. values on most rows; NY Contract Reporter + WA WEBS documents need vendor registration; Georgia GPR search is POST-only; duplicates across cooperative contracts; high noise without category filters"
+
+- id: socrata_state_checkbooks
+  name: "Socrata/SODA state open checkbooks (vendor-level payments): CT, DE, WA + partial TX/NY"
+  provider: data.ct.gov (OSC Open Expenditures), data.delaware.gov (State Checkbook), data.wa.gov (fiscal.wa.gov), data.texas.gov, data.ny.gov; catalog https://api.us.socrata.com/api/catalog/v1
+  endpoint: "CT ledger: https://data.ct.gov/resource/ajdm-rvz7.json (current) + avfh-2eg7 (archive) ; DE: https://data.delaware.gov/resource/7bip-nb4g.json ; WA contracts: https://data.wa.gov/resource/6fx9-ncas.json ; discovery: https://api.us.socrata.com/api/catalog/v1?q=checkbook%20vendor%20payments&only=datasets"
+  access: "free"  # anonymous SODA; app token optional (higher throttle)
+  cadence: "CT daily; DE monthly-ish (fiscal_period); WA per fiscal year"
+  history: "CT FY2019+ current + archive; DE FY2013+; WA FY2010+ in the contracts set"
+  measures: "payment_date, vendor, agency/department, fund, account/expense category, amount, invoice/PO id"
+  mechanisms: [outlay]
+  levels: [state]
+  lead_thesis: "Vendor-level payments confirm that awarded money is actually flowing and at what run-rate; trailing, but the only free signal of acceleration/deceleration vs a contract's planned annual value. Chapter 06 owns the confirmation logic; this record supplies the state endpoints."
+  lead_time: "trailing (0 to -1 quarter)"
+  tickers: []  # vendor_name -> resolve; CT/DE/WA are small states so listed-vendor amounts are small
+  mapping: "vendor_name -> resolve (00-cross-cutting.md); aggregate by parent"
+  materiality_basis: "CT+DE+WA combined state spend ~$80B/yr; a listed vendor's monthly receipts are typically <0.1% of cap (e.g. STERIS invoice rows in CT); useful as run-rate confirmation, not as a stand-alone event"
+  signal_sketch: "trailing-3-mo payments to parent vs same period prior year -> YoY%; z vs vendor history; sign = direction; magnitude capped by annual payments/cap"
+  pipeline_fit: "NEW gov_outlays(level='state', jurisdiction, agency, vendor_name, ticker, period=month, amount, source='soda:<domain>:<id>')"
+  ladder_fit: "none (confirmation feed; chapter 06 decides)"
+  scores: {lead: 1, uniqueness: 4, materiality: 2, cleanliness: 4, build_cost: 5}
+  composite: 23
+  tier: P1
+  validation: "Lead-lag: quarterly state payments to a parent vs that parent's reported segment revenue (EDGAR) — establishes whether checkbooks track revenue before the print; then acceleration z vs next-quarter revenue surprise"
+  verified: "yes 2026-09-11 (rows fetched: data.ct.gov ajdm-rvz7, data.delaware.gov 7bip-nb4g, data.wa.gov 6fx9-ncas; catalog search lists CT/DE/WA state sets plus many city checkbooks -> chapter 05)"
+  caveats: "big states (CA/TX/FL/NY/OH/PA) do NOT publish vendor payments on SODA (own portals: Open FI$Cal (stale), TX Comptroller search, Ohio Checkbook UI, FACTS, Open Book, PennWATCH); vendor names are legal entities; payments lag services 30-90 days; datasets get re-published under new ids each FY (WA)"
+
+- id: state_lottery_operator_contracts
+  name: State lottery central-system / facilities-management operator contracts (RFPs, awards, extensions)
+  provider: State lottery commissions (TX Lottery/TDLR, FL, CA, GA, NY Gaming Commission, WA, MO, WI ...); vendor PRs (Brightstar)
+  endpoint: "TX register: https://www.texaslottery.com/export/sites/lottery/About_Us/Doing_Business_with_TLC/Contracts_Over_$100x000/ ; vendor: https://www.brightstarlottery.com/news-and-insights/news-releases (e.g. 2025-11 two-year TX extension to 2028-08-31; 2026-07 seven-year WA extension); BRSL 20-F FY2025 (top FMCs: TX, CA, GA, NY, FL; weighted remaining term 5.1 yrs); RFPs via the state portals record"
+  access: "free"
+  cadence: "event; 2-5 US operator RFPs/extensions per year; contracts 7-10 yrs"
+  history: "vendor PR archive 2010+; lottery sites keep current contracts"
+  measures: "contract term, extension options, scope (central system, terminals, instants), sometimes value; 20-F gives revenue-weighted remaining term"
+  mechanisms: [recompete_risk, pipeline, award]
+  levels: [state]
+  lead_thesis: "One listed pure-play (Brightstar Lottery, BRSL, ex-IGT) holds the largest US facilities-management contracts against two non-listed rivals (Scientific Games, private; Intralot, Athens). Each state contract is 5-10% of BRSL revenue; an RFP is a dated, binary recompete event and an extension is a dated relief event."
+  lead_time: "RFP -> award 6-12 months; extension announcements 12-24 months before expiry"
+  tickers: [BRSL]  # LNW exited lottery (sold to Brookfield 2022); POLL is TSX-listed (not RH-tradable); Intralot Athens
+  mapping: "named in document (vendor legal entity 'Brightstar Global Solution Corporation (f/k/a IGT Global Solutions Corp.)' -> BRSL)"
+  materiality_basis: "Texas: BRSL's largest US FMC; last full award ~$1B over 8 yrs (~$125M/yr) -> ~6% of the $2.1B cap per year, ~50% over a term; TX extended only 2 yrs to 2028-08-31 (Nov 2025) so a full re-procurement is due ~2027"
+  signal_sketch: "RFP posted for a top-5 BRSL state -> -0.5 decaying to award; extension/award -> +(annual value/cap * remaining term) capped 1; loss -> -1"
+  pipeline_fit: "gov_pipeline (stage rfp/award/extension, incumbent_ticker='BRSL', est_value) + security_sentiment"
+  ladder_fit: "data_landed L2: '{state} lottery {stage}: {vendor}; term {yrs}; est ${value}'"
+  scores: {lead: 4, uniqueness: 4, materiality: 3, cleanliness: 5, build_cost: 2}
+  composite: 29
+  tier: P1
+  validation: "CAR(-1,+5)/(-5,+20) for IGT/BRSL around US state extension and award PRs 2015-2026 (N~20) vs a gaming basket; recompete leg from RFP release (TX 2027 expected)"
+  verified: "yes 2026-09-11 (Texas Lottery contracts>$100k page lists Brightstar 'Lottery Operations and Services' + instants rows, no $; Brightstar TX-extension PR page fetched; 20-F/6-K facts via search)"
+  caveats: "contract values rarely disclosed at award (percent-of-sales structures); one ticker; BRSL is also Italy-exposed (Lotto licence) so state events compete with non-US news; short price history under the BRSL name (renamed 2025-06)"
+
+- id: corrections_state_contracts
+  name: State corrections + correctional-health contracts (private prison beds, per-diem changes, facility awards)
+  provider: State DOCs (TN, OK, GA, AZ, MT, NM, FL ...) and their budget requests; CXW/GEO 10-K/8-K
+  endpoint: "CXW 10-K FY2025: https://www.sec.gov/Archives/edgar/data/1070985/000119312526060669/cxw-20251231.htm ; CoreCivic IR: https://ir.corecivic.com/news-releases ; GEO IR: https://investors.geogroup.com/ ; state DOC procurement via the state portals record; TN budget hearings (Nov) via https://www.tn.gov/finance"
+  access: "free"
+  cadence: "event; state per-diem changes annual at budget time; new facility contracts 1-3/yr"
+  history: "10-K state revenue series 2010+"
+  measures: "per-facility contract award/renewal, per-diem rate changes, bed counts, state revenue by customer"
+  mechanisms: [authorization, award, recompete_risk]
+  levels: [state]
+  lead_thesis: "State beds are 37% of CoreCivic revenue ($811.9M in 2025; Tennessee alone 9%); a state DOC budget request (TN's Nov-2025 +$13M for CoreCivic) or a new facility contract is dated public money to a $2.9B/$3.9B cap. Correctional-health vendors (Wellpath, YesCare, Centurion, NaphCare) are private -> no ticker."
+  lead_time: "budget request -> appropriation 3-6 months; award -> occupancy 3-9 months"
+  tickers: [CXW, GEO]
+  mapping: "named in document -> resolve; program -> incumbent table for per-diem lines (which operator runs which facility)"
+  materiality_basis: "TN ~9% of CXW revenue (~$190M/yr) vs $2.9B cap -> ~6.6% of cap per year; TN's +$13M request -> 0.5%; a 2,000-bed state facility contract (~$60M/yr) -> ~2% of CXW cap; ICE/USMS (federal, chapter 02) are 54% of revenue and dominate the stock"
+  signal_sketch: "state per-diem/appropriation YoY for facilities mapped to CXW/GEO -> +/-; new state award -> +annual value/cap; contract non-renewal -> -"
+  pipeline_fit: "gov_budget_lines (corrections per-diem lines) + gov_pipeline (facility awards)"
+  ladder_fit: "data_landed L2: '{state} DOC {stage}: {facility} {beds} beds; {operator}; ${annual}'"
+  scores: {lead: 3, uniqueness: 4, materiality: 2, cleanliness: 4, build_cost: 2}
+  composite: 24
+  tier: P1
+  validation: "CAR(-1,+5) for CXW/GEO on state award/renewal PR dates 2018-2026 (N~30) vs each other and a REIT/services basket; lead-lag state budget corrections-line YoY vs next-year state revenue in the 10-K"
+  verified: "no: state DOC contract pages not fetched this pass; CXW 10-K FY2025 figures (state revenue $811.9M, TN 9%) verified on EDGAR"
+  caveats: "federal detention news swamps state signals; state contract values often only in the 10-K after the fact; correctional health is unmappable (private vendors); political risk (state bans on private prisons) is a separate mechanism"
+
+- id: state_dot_lettings
+  name: State DOT letting schedules, bid tabulations and STIPs (cross-ref chapter 05 for FHWA -> letting aggregates)
+  provider: State DOTs (FDOT Contracts Administration, TxDOT, Caltrans Office Engineer, others via Bid Express/Infotech)
+  endpoint: "FDOT letting results (HTML): https://bidletting.fdot.gov/ , e.g. https://bidletting.fdot.gov/LettingResults/DisplayPreliminaryReport?id=CT250430&lettingDate=4/30/2025 ; TxDOT: https://www.txdot.gov/business/letting-bids/letting-schedule.html + bid-tabs dashboard https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-tabulations-dashboard.html (Tableau/ArcGIS) ; Caltrans: https://dot.ca.gov/programs/engineering-services/office-engineer/bid-results (PDF) ; multi-state: https://www.bidx.com/ (login)"
+  access: "free"  # Bid Express needs an account (not used)
+  cadence: "monthly lettings (FDOT ~monthly; TxDOT monthly); STIP 4-yr, updated annually"
+  history: "FDOT letting results 2000s+; TxDOT dashboards 2015+"
+  measures: "per contract: letting date, FIN project no., county, bidders and bid amounts (low bid = apparent winner), engineer's estimate; STIP: programmed $ by year/project"
+  mechanisms: [pipeline, award]
+  levels: [state]
+  lead_thesis: "Letting schedules give the dated award calendar 1-3 months ahead and bid tabs name the apparent low bidder the same day; the listed contractors (GVA, STRL, PRIM, ROAD, and aggregates VMC/MLM via chapter 05) are a minority of bidders but their wins are visible weeks before their own PRs."
+  lead_time: "schedule: 1-3 months; bid tab -> contractor PR/backlog disclosure: 2-8 weeks"
+  tickers: [GVA, STRL, PRIM, ROAD]  # most bidders private (Anderson Columbia, Superior Asphalt, Ajax Paving ...)
+  mapping: "vendor_name -> resolve (contractor legal names; ROAD's subsidiaries e.g. 'Anderson Columbia' is NOT ROAD — check parent map before mapping)"
+  materiality_basis: "FDOT 2025-04-30 letting: individual contracts $2-15M; a listed contractor's monthly wins are ~0.1-1% of cap (ROAD $6.9B, GVA $6.4B); quarterly aggregation needed"
+  signal_sketch: "monthly sum of apparent-low-bid awards per mapped contractor / cap -> z vs trailing 12 mo; + only (losses are not observable per firm)"
+  pipeline_fit: "gov_pipeline stage='letting' (est_award_date = letting date) and gov_contracts rows on award (source='state_dot:<st>')"
+  ladder_fit: "none by default; L2 when a single award >= 2% of a mapped contractor's cap"
+  scores: {lead: 3, uniqueness: 3, materiality: 2, cleanliness: 3, build_cost: 3}
+  composite: 22
+  tier: P1
+  validation: "Lead-lag: quarterly mapped low-bid wins vs next-quarter backlog/revenue surprise for ROAD/GVA/STRL; event CAR around lettings where a mapped firm wins >= 2% of cap"
+  verified: "yes 2026-09-11 (FDOT preliminary letting results 2025-04-30 rows: contract T1913 Superior Asphalt $2,288,094 low; T2A21 Vecellio & Grogan $14,490,318 low; TxDOT letting pages load, bid tabs behind Tableau/ArcGIS; Caltrans bid-results page loads, PDFs)"
+  caveats: "50 DOT formats; TxDOT bid tabs are dashboards not tables; apparent low bid != award (protests, budget); most bidders private; chapter 05 owns the FHWA -> letting aggregate signal, this record only supplies state-level endpoints"
+
+- id: medicaid_mco_incumbent_table
+  name: KFF Medicaid Managed Care Tracker — MCO enrollment by plan and parent firm (the state -> plan -> parent incumbent table)
+  provider: KFF State Health Facts
+  endpoint: "https://www.kff.org/other/state-indicator/medicaid-enrollment-by-mco/ (plan, parent firm, Medicaid-only / dual / total enrollment, July 2024) ; collection: https://www.kff.org/data-collections/medicaid-managed-care-tracker/ ; parent-firm financials: https://www.kff.org/medicaid/state-indicator/medicaid-mco-parent-firm-financial-information/"
+  access: "free"  # HTML tables; per-indicator download exists in the UI (JS), not a documented API
+  cadence: "annual (enrollment as of July 1; published following spring)"
+  history: "tracker since 2017; plan-level 2019+"
+  measures: "per state: MCO plan name, parent firm, enrollment (Medicaid-only, dual, total); parent-firm Medicaid revenue/membership"
+  mechanisms: [pipeline]  # infra: mapping/materiality input, not a signal
+  levels: [state]
+  lead_thesis: "Infra: converts every state Medicaid document into tickers and shares of lives (e.g. FL 2024: Sunshine/Centene 1,197,452; Simply/Elevance 550,076; Humana 547,549; UHC 271,904; Aetna/CVS 139,257; Molina 113,466; GA: Peach State/Centene 729,962; Amerigroup/Elevance 485,998; CareSource 378,135)."
+  lead_time: "n/a (static lookup, refreshed yearly)"
+  tickers: [CNC, MOH, ELV, UNH, CVS, HUM]
+  mapping: "the incumbent table itself: plan legal/brand name -> parent firm -> ticker (add non-listed parents as NULL ticker)"
+  materiality_basis: "share of lives * state program $ -> est. parent premium at stake (FL: Centene ~40% of SMMC lives; GA: Centene ~46%)"
+  signal_sketch: "none; provides incumbent_ticker + share for medicaid_mco_reprocurement and medicaid_capitation_rate_lines"
+  pipeline_fit: "NEW dim table medicaid_plans(state, plan_name, parent, ticker, enrollment, as_of) feeding gov_pipeline.incumbent_ticker"
+  ladder_fit: "none (kb_tools read for L3 prompts)"
+  scores: {lead: 1, uniqueness: 2, materiality: 3, cleanliness: 5, build_cost: 3}
+  composite: 20
+  tier: P1
+  validation: "n/a (infra); coverage check = share of 2024-2026 NOIA awardees resolvable to a parent via this table (target >95%)"
+  verified: "yes 2026-09-11 (FL and GA plan rows with parent firm and July-2024 enrollment read from the indicator page)"
+  caveats: "annual refresh lags awards by 6-18 months (new entrants missing until next release); plan names differ from legal entities in NOIAs (Sunshine State Health Plan vs Sunshine Health); no API — HTML table scrape"
+
+- id: nasbo_fiscal_surveys
+  name: NASBO Fiscal Survey of States (spring/fall) + State Expenditure Report
+  provider: National Association of State Budget Officers
+  endpoint: "https://www.nasbo.org/reports-data/fiscal-survey-of-states (Spring 2026 report PDF) ; https://www.nasbo.org/reports-data/state-expenditure-report (2025 SER PDF + per-chapter table PDFs: Medicaid, corrections, transportation, capital)"
+  access: "free"
+  cadence: "Fiscal Survey twice a year (spring ~Jun, fall ~Dec); SER annual (~Nov)"
+  history: "Fiscal Survey 1979+; SER 1987+ (archives online)"
+  measures: "per state: general-fund spending and revenue (enacted vs governor's), rainy-day balances, Medicaid/corrections/K-12/higher-ed/transportation/capital spending totals and growth"
+  mechanisms: [authorization]
+  levels: [state]
+  lead_thesis: "Macro read on whether states are expanding or cutting: aggregate Medicaid and corrections growth, rainy-day drawdowns, mid-year cuts. Sets the prior for every state-level record but names no program lines and no vendors."
+  lead_time: "6-12 months (enacted spending vs actual outlays)"
+  tickers: []
+  mapping: "sector -> pure-plays only (Medicaid MCOs, private prisons, road contractors); no vendor mapping"
+  materiality_basis: "aggregate (50-state Medicaid $ growth ~ +5-9%/yr) -> diffuse; a 1pp change in national Medicaid growth is <1% of any parent's premium"
+  signal_sketch: "YoY growth of category spending (Medicaid, corrections, transportation) minus prior 3-yr mean -> z; sector-wide overlay, not per-ticker"
+  pipeline_fit: "gov_budget_lines with jurisdiction='US-states' aggregate rows (or commodity_series-style macro table)"
+  ladder_fit: "none (context only; could seed an L1 context block for MCO events)"
+  scores: {lead: 4, uniqueness: 3, materiality: 1, cleanliness: 1, build_cost: 2}
+  composite: 19
+  tier: P2
+  validation: "Lead-lag: NASBO Medicaid enacted growth vs the Big-5 MCOs' next-FY Medicaid premium growth; expect weak but positive"
+  verified: "no: report PDFs located (Spring 2026 Fiscal Survey; 2025 SER chapter/table PDFs) but tables are PDF-only, no rows extracted"
+  caveats: "PDF tables only (no xlsx found on the 2026 pages); survey data is self-reported by budget offices; enacted != spent; semiannual cadence"
+
+- id: k12_assessment_contracts
+  name: State K-12 assessment / testing vendor contracts (STAAR, FAST, CAASPP, NY, etc.)
+  provider: State education agencies (TEA, FL DOE, CA CDE/State Board, NYSED) via state portals and registers
+  endpoint: "TX: STAAR contracts in the LBB contracts DB (Cambium $262M + Pearson $126M, 2021-2024, per Texas Tribune 2021-01-04) ; CA: State Board agenda items (ETS California Assessment System contract 2022-07-01 to 2027-12-31) ; FL: FAST administered by Cambium Assessment (CAI); RFPs via state portals record"
+  access: "free"
+  cadence: "event; 4-6 yr contracts; 5-10 state re-procurements/yr"
+  history: "state board agendas 10+ yrs"
+  measures: "vendor, term, value, scope (development vs administration/scoring)"
+  mechanisms: [recompete_risk, award]
+  levels: [state]
+  lead_thesis: "Large dated contracts, but the vendors are mostly not listed: Cambium (private), ETS (non-profit), NWEA/HMH (private), Curriculum Associates (private), Renaissance (private). Pearson (PSON, NYSE ADR) is the only listed name and US state assessment is a low-single-digit share of its revenue."
+  lead_time: "RFP -> award 6-12 months"
+  tickers: [PSON]
+  mapping: "named in document -> resolve; most rows map to no ticker"
+  materiality_basis: "TX STAAR: Pearson $126M/4 yrs (~$31M/yr) vs PSON cap ~$10B -> ~0.3%/yr"
+  signal_sketch: "award/loss rows for PSON only: +/- value/(term*cap)"
+  pipeline_fit: "gov_pipeline (stage rfp/award) rows; mostly incumbent_ticker NULL"
+  ladder_fit: "none"
+  scores: {lead: 4, uniqueness: 3, materiality: 1, cleanliness: 2, build_cost: 1}
+  composite: 19
+  tier: P2
+  validation: "not worth a study until a listed pure-play exists; at most a PSON CAR check on US state wins/losses (N<10)"
+  verified: "no: contract facts from 2021 trade press only; TEA/CDE/FLDOE pages not fetched this pass"
+  caveats: "vendor universe is private/non-profit; values in board minutes/PDFs; Pearson is UK-listed with US ADR, diluted"
+
+- id: state_pbm_contracts
+  name: State pharmacy-benefit contracts — Medicaid single PBM (OH SPBM, KY, LA, MS, WV) and state-employee-plan PBMs
+  provider: State Medicaid agencies (e.g. Ohio ODM SPBM), state employee benefit boards (CalPERS, TX ERS ...); TX DSHS PBM RFP in the HHSC forecast
+  endpoint: "OH SPBM: https://spbm.medicaid.ohio.gov/ (Gainwell, private; ODM JMOC SPBM presentation 2025-06-26) ; TX: DSHS Prescription Drug Benefits PBM RFP HHS0017240, est. posting Nov 2026 (HHSC forecast) ; KY single-PBM (MedImpact, private) ; state employee PBMs: CalPERS (OptumRx/UNH), TX ERS (Express Scripts/CI) via board agendas"
+  access: "free"
+  cadence: "event; 3-5 yr contracts"
+  history: "OH SPBM since 2022-10; KY 2021"
+  measures: "PBM vendor, term, scope (Medicaid single PBM vs employee plan), value"
+  mechanisms: [recompete_risk, award]
+  levels: [state]
+  lead_thesis: "Medicaid single-PBM awards go to private vendors (Gainwell, MedImpact) and state-employee PBM awards to CVS/CI/UNH where a $100-300M/yr contract is <0.3% of cap; the mechanism exists but there is no listed name for which it is material."
+  lead_time: "RFP -> award 6-9 months"
+  tickers: [CVS, CI, UNH]
+  mapping: "named in document -> resolve"
+  materiality_basis: "CalPERS PBM (~$2B/yr drug spend, PBM fee a small fraction) vs UNH $364B cap -> <0.1%; OH SPBM (Gainwell) -> no ticker"
+  signal_sketch: "none worth building; +/- value/cap rows for CVS/CI/UNH if collected"
+  pipeline_fit: "gov_pipeline rows, incumbent_ticker mostly NULL"
+  ladder_fit: "none"
+  scores: {lead: 4, uniqueness: 3, materiality: 1, cleanliness: 2, build_cost: 1}
+  composite: 19
+  tier: P2
+  validation: "none proposed (no material listed recipient); revisit if a listed PBM pure-play emerges"
+  verified: "no: only the TX DSHS PBM RFP row (HHSC forecast) seen; Ohio ODM / Kentucky pages not fetched"
+  caveats: "PBM policy news (federal reform, FTC) dominates CVS/CI/UNH; state contracts immaterial; vendors private"

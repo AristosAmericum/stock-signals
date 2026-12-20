@@ -1,0 +1,75 @@
+# Build manifest — fred_series loader
+# Declares the new table, loader name, config block, and rate limit a future
+# wiring step folds into the shared files (src/storage/dataset_db.py TABLES,
+# src/dataset/build.py LOADERS, config.yaml). The loader itself edits NONE of
+# those — it reads its config from cfg.raw["supply_chain"]["fred_series"] and
+# only WRITES staging parquet (data/staging/fred_series/commodity_series.parquet).
+
+loader: fred_series
+provider: FRED (St. Louis Fed) API
+endpoint: https://api.stlouisfed.org/fred/series/observations?series_id=<ID>&api_key=<KEY>&file_type=json
+access: "free key: FRED_API_KEY (env / .env); missing key -> status=missing, no crash"
+mechanism: cost_margin  # rising input PPI/commodity price -> BEARISH the buyer
+target_table: commodity_series
+new_table: true
+loaders_name: fred_series   # register in src/dataset/build.py LOADERS as "fred_series": fred_series.load
+
+# Full DDL for the new table. series_id+date is the natural key (one row per
+# observation). Add to src/storage/dataset_db.py TABLES.
+create_table_ddl: |
+  CREATE TABLE IF NOT EXISTS commodity_series (
+      series_id TEXT NOT NULL,
+      source    TEXT NOT NULL,
+      date      TEXT NOT NULL,
+      value     REAL,
+      unit      TEXT,
+      PRIMARY KEY (series_id, date)
+  );
+
+# Staged DataFrame columns (must match exactly): series_id, source, date, value, unit
+staged_columns: [series_id, source, date, value, unit]
+
+# Config block — merge under config.yaml. The loader reads
+# cfg.raw["supply_chain"]["fred_series"]["series"]. Each entry: the FRED unit,
+# the pure-play tickers it maps to, and the sign (-1 = rising cost is bearish the
+# buyer, the cost_margin mechanism). All series_ids VERIFIED to exist on FRED.
+config_block:
+  supply_chain:
+    fred_series:
+      series:
+        WPU061403997:                       # PPI: synthetic organic chemicals for flavor & perfume materials
+          name: PPI synthetic flavor/perfume materials
+          unit: index                       # not seasonally adjusted, base Dec 2007=100
+          tickers: [EL, COTY, IPAR]         # fragrance formulators
+          sign: -1
+        WPU0911:                            # PPI: wood pulp (proxy for fluff pulp / wipes)
+          name: PPI wood pulp
+          unit: index
+          tickers: [KMB, PG]                # tissue / wipes / diapers (fluff pulp)
+          sign: -1
+        PPOILUSDM:                          # Global price of palm oil (IMF via FRED), monthly
+          name: Global price of palm oil
+          unit: usd_per_metric_ton          # USD/metric ton
+          tickers: [CL, PG, EPC]            # soap / surfactant feedstock
+          sign: -1
+        PCU325193325193:                    # PPI by industry: ethyl alcohol manufacturing (perfume/EDP carrier solvent)
+          name: PPI ethyl alcohol manufacturing
+          unit: index
+          tickers: [IPAR, COTY, EL]         # perfume/EDP (ethanol carrier)
+          sign: -1
+        WPU06790999:                        # PPI: all other chemical preparations, incl. essential oils
+          name: PPI essential oils (all other chemical preparations)
+          unit: index                       # base Jun 1985=100
+          tickers: [EL, IPAR, COTY]         # natural-fragrance / cosmetic inputs
+          sign: -1
+      # NOTE: the Freightos Baltic global container index is NOT FRED-hosted
+      # (verified — FRED carries Cass/BTS freight series only, not Freightos),
+      # so it is intentionally omitted. Add a separate non-FRED loader for it.
+
+# Throttle — merge under config.yaml dataset.rate_limits.fred (the loader reads
+# it via base.throttle_from_cfg(cfg, "fred")). FRED's documented free limit is
+# 120 req/min; 0.5s spacing + a 120-call ceiling keeps us safely under it.
+rate_limit:
+  key: fred                  # dataset.rate_limits.fred
+  sleep_seconds: 0.5
+  max_calls_per_run: 120

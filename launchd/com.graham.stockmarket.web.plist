@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- macOS launchd agent: the dashboard as a persistent service. Serves the
+     FastAPI API plus the BUILT SPA (client/dist mounted by src/api/app.py)
+     on the mini's Tailscale address — deliberately NOT 0.0.0.0: the console
+     carries propose/arm/execute endpoints and must never face the family
+     LAN. KeepAlive restarts it after crashes and (with the bind failing
+     fast) effectively waits out Tailscale coming up after a reboot.
+     Installed by scripts/install.sh; @REPO@ is sed-templated. Do not load
+     this file directly. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.graham.stockmarket.web</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@REPO@/scripts/run_web.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@REPO@</string>
+
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>15</integer>
+
+    <key>StandardOutPath</key>
+    <string>@REPO@/logs/web.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@REPO@/logs/web.err.log</string>
+</dict>
+</plist>
